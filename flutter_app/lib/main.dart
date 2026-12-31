@@ -23,7 +23,7 @@ class NdmApp extends StatefulWidget {
 }
 
 class _NdmAppState extends State<NdmApp> with WidgetsBindingObserver {
-  bool _showOnboarding = false;
+  bool _showOnboarding = true;
   bool _autoSystemTheme = true;
   NeoThemePreset _manualPreset = NeoThemePreset.violetGlass;
   NeoThemePreset _preferredDarkPreset = NeoThemePreset.violetGlass;
