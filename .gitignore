@@ -1,0 +1,23 @@
+# CMake build outputs
+build/
+cmake-build-*/
+*.o
+*.a
+*.so
+
+# Android / Gradle
+android/.gradle/
+android/local.properties
+android/build/
+android/app/build/
+android/app/.cxx/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# IDE
+.idea/
+.vscode/
+*.swp
+.DS_Store
