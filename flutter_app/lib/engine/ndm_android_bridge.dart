@@ -7,11 +7,50 @@ class NdmAndroidBridge {
 
   static const MethodChannel _ch = MethodChannel('com.neo.ndm/android');
 
+  static void setEventHandler({
+    void Function(String url)? onSharedUrl,
+    void Function()? onNotificationPauseAll,
+    void Function()? onNotificationStopAll,
+  }) {
+    _ch.setMethodCallHandler((call) async {
+      switch (call.method) {
+        case 'onSharedUrl':
+          final url = call.arguments as String?;
+          if (url != null && url.trim().isNotEmpty) {
+            onSharedUrl?.call(url.trim());
+          }
+          break;
+        case 'onNotificationPauseAll':
+          onNotificationPauseAll?.call();
+          break;
+        case 'onNotificationStopAll':
+          onNotificationStopAll?.call();
+          break;
+      }
+    });
+  }
+
+  static Future<String?> getInitialSharedUrl() async {
+    try {
+      return await _ch.invokeMethod<String>('getInitialSharedUrl');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<bool> isStoragePermissionGranted() async {
+    try {
+      return await _ch.invokeMethod<bool>('isStoragePermissionGranted') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
   static Future<bool> requestStoragePermission() async {
     try {
       return await _ch.invokeMethod<bool>('requestStoragePermission') ?? true;
     } catch (_) {
-      return true;
+      return false;
     }
   }
 
@@ -19,7 +58,7 @@ class NdmAndroidBridge {
     try {
       return await _ch.invokeMethod<bool>('requestNotificationPermission') ?? true;
     } catch (_) {
-      return true;
+      return false;
     }
   }
 
@@ -27,6 +66,14 @@ class NdmAndroidBridge {
     try {
       await _ch.invokeMethod<void>('openAppSettings');
     } catch (_) {}
+  }
+
+  static Future<bool> isBatteryOptimizationIgnored() async {
+    try {
+      return await _ch.invokeMethod<bool>('isBatteryOptimizationIgnored') ?? false;
+    } catch (_) {
+      return false;
+    }
   }
 
   static Future<void> requestIgnoreBatteryOptimization() async {
@@ -57,9 +104,98 @@ class NdmAndroidBridge {
     } catch (_) {}
   }
 
-  static Future<void> openFile(String filePath) async {
+  static Future<bool> openFile(String filePath) async {
     try {
-      await _ch.invokeMethod<void>('openFile', {'path': filePath});
+      return await _ch.invokeMethod<bool>('openFile', {'path': filePath}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> openFolder(String folderPath) async {
+    try {
+      return await _ch.invokeMethod<bool>('openFolder', {'path': folderPath}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> shareFiles(List<String> paths) async {
+    try {
+      await _ch.invokeMethod<void>('shareFiles', {'paths': paths});
     } catch (_) {}
+  }
+
+  static Future<void> shareText(String text) async {
+    try {
+      await _ch.invokeMethod<void>('shareText', {'text': text});
+    } catch (_) {}
+  }
+
+  static Future<bool> setBrowserLauncherIconEnabled(bool enabled) async {
+    try {
+      return await _ch.invokeMethod<bool>(
+            'setBrowserLauncherIconEnabled',
+            {'enabled': enabled},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<Map<String, dynamic>>> extractWithYtDlp(
+    String pageUrl, {
+    String? userAgent,
+  }) async {
+    final res = await _ch.invokeMethod<List<dynamic>>(
+      'ytdlpExtract',
+      {'url': pageUrl, 'userAgent': userAgent},
+    );
+    if (res == null) return [];
+    return res
+        .whereType<Map>()
+        .map((m) => Map<String, dynamic>.from(m))
+        .toList();
+  }
+
+  static Future<void> cancelYtDlp() async {
+    try {
+      await _ch.invokeMethod<void>('ytdlpCancel');
+    } catch (_) {}
+  }
+
+  static Future<bool> remuxToMp4(String inputPath, String outputPath) async {
+    try {
+      return await _ch.invokeMethod<bool>(
+            'ffmpegRemuxToMp4',
+            {'inputPath': inputPath, 'outputPath': outputPath},
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> mergeVideoAndAudio(
+    String videoPath,
+    String audioPath,
+    String outputPath, {
+    bool isMp4 = true,
+  }) async {
+    try {
+      return await _ch.invokeMethod<bool>(
+            'ffmpegMergeVA',
+            {
+              'videoPath': videoPath,
+              'audioPath': audioPath,
+              'outputPath': outputPath,
+              'isMp4': isMp4,
+            },
+          ) ??
+          false;
+    } catch (_) {
+      return false;
+    }
   }
 }

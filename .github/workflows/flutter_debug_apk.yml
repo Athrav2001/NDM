@@ -36,7 +36,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pub-
 
-      - name: Generate Android runner & configure NDM manifest
+      - name: Generate Android runner & configure NDM native deps
         shell: bash
         run: |
           if [ ! -d "flutter_app/android" ]; then
@@ -46,11 +46,136 @@ jobs:
           fi
           MANIFEST="flutter_app/android/app/src/main/AndroidManifest.xml"
           sed -i 's/android:label="[^"]*"/android:label="NDM"/g' "$MANIFEST"
-          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
-            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n    <application|' "$MANIFEST"
-          fi
-          mkdir -p flutter_app/android/app/src/main/kotlin/com/neo/neo_downloader_2
-          cp android_glue/MainActivity.kt flutter_app/android/app/src/main/kotlin/com/neo/neo_downloader_2/MainActivity.kt
+
+          # Copy Kotlin Android glue & FileProvider paths
+          KDIR="flutter_app/android/app/src/main/kotlin/com/neo/neo_downloader_2"
+          mkdir -p "$KDIR" flutter_app/android/app/src/main/res/xml
+          cp android_glue/MainActivity.kt "$KDIR/MainActivity.kt"
+          cp android_glue/DownloadForegroundService.kt "$KDIR/DownloadForegroundService.kt"
+          cp android_glue/BootReceiver.kt "$KDIR/BootReceiver.kt"
+          cp android_glue/YtDlpBridge.kt "$KDIR/YtDlpBridge.kt"
+          cp android_glue/FfmpegBridge.kt "$KDIR/FfmpegBridge.kt"
+          cp android_glue/file_paths.xml flutter_app/android/app/src/main/res/xml/file_paths.xml
+
+          # Patch AndroidManifest.xml with permissions, FileProvider, ForegroundService, BootReceiver, BrowserAlias, and ACTION_SEND
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          p = Path("flutter_app/android/app/src/main/AndroidManifest.xml")
+          txt = p.read_text()
+
+          if "android.permission.MANAGE_EXTERNAL_STORAGE" not in txt:
+              perms = """    <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+              <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+              <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+              <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
+              <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+              <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>
+              <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
+          """
+              txt = txt.replace("<application", perms + "    <application", 1)
+
+          if "android.intent.action.SEND" not in txt:
+              share_filter = """            <intent-filter>
+                  <action android:name="android.intent.action.SEND"/>
+                  <category android:name="android.intent.category.DEFAULT"/>
+                  <data android:mimeType="text/plain"/>
+              </intent-filter>
+          """
+              txt = txt.replace("</activity>", share_filter + "        </activity>", 1)
+
+          if "DownloadForegroundService" not in txt:
+              components = """        <activity-alias
+                  android:name=".BrowserAlias"
+                  android:enabled="true"
+                  android:exported="true"
+                  android:label="NDM Browser"
+                  android:targetActivity=".MainActivity">
+                  <intent-filter>
+                      <action android:name="android.intent.action.MAIN"/>
+                      <category android:name="android.intent.category.LAUNCHER"/>
+                  </intent-filter>
+              </activity-alias>
+              <provider
+                  android:name="androidx.core.content.FileProvider"
+                  android:authorities="${applicationId}.fileprovider"
+                  android:exported="false"
+                  android:grantUriPermissions="true">
+                  <meta-data
+                      android:name="android.support.FILE_PROVIDER_PATHS"
+                      android:resource="@xml/file_paths"/>
+              </provider>
+              <service
+                  android:name=".DownloadForegroundService"
+                  android:exported="false"
+                  android:foregroundServiceType="dataSync"/>
+              <receiver
+                  android:name=".BootReceiver"
+                  android:exported="true">
+                  <intent-filter>
+                      <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                  </intent-filter>
+              </receiver>
+          """
+              txt = txt.replace("</application>", components + "    </application>", 1)
+
+          p.write_text(txt)
+          PYEOF
+
+          # Patch app/build.gradle.kts (or build.gradle) with yt-dlp, FFmpegKit, minSdk 24, and legacy jniLibs packaging
+          python3 - <<'PYEOF'
+          from pathlib import Path
+          import re
+
+          kts = Path("flutter_app/android/app/build.gradle.kts")
+          grv = Path("flutter_app/android/app/build.gradle")
+          target = kts if kts.exists() else grv
+          txt = target.read_text()
+
+          # Ensure minSdk >= 24 for youtubedl-android & ffmpeg-kit
+          txt = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", txt)
+          txt = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", txt)
+
+          if "youtubedl-android" not in txt:
+              if target == kts:
+                  extra = """
+          android {
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                  }
+              }
+          }
+
+          dependencies {
+              implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+              implementation("com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1")
+          }
+          """
+              else:
+                  extra = """
+          android {
+              packagingOptions {
+                  jniLibs {
+                      useLegacyPackaging true
+                  }
+              }
+          }
+
+          dependencies {
+              implementation 'io.github.junkfood02.youtubedl-android:library:0.18.1'
+              implementation 'com.moizhassan.ffmpeg:ffmpeg-kit-16kb:6.1.1'
+          }
+          """
+              txt = txt + "\n" + extra
+
+          target.write_text(txt)
+          print(f"Patched {target}")
+          PYEOF
 
       - name: Build C++20 native engine (arm64-v8a)
         shell: bash

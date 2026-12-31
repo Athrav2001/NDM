@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import '../engine/ndm_android_bridge.dart';
 import '../theme/neo_themes.dart';
 import 'neo_card.dart';
 
@@ -37,31 +40,83 @@ class _DirectoryPickerSheetState extends State<_DirectoryPickerSheet> {
     '/storage/emulated/0/Download',
     '/storage/emulated/0/Movies',
     '/storage/emulated/0/Music',
+    '/storage/emulated/0/Documents',
   ];
 
   late String _currentPath;
   bool _storageGranted = true;
-  final Map<String, List<String>> _folders = {
-    '/storage/emulated/0': ['Download', 'Movies', 'Music', 'Documents', 'Pictures'],
-    '/storage/emulated/0/Download': ['NDM', 'Videos', 'Audio', 'Archives', 'Telegram'],
-    '/storage/emulated/0/Download/NDM': ['Videos', 'Music', 'Programs', 'Compressed'],
-    '/storage/emulated/0/Movies': ['Clips', 'Trailers'],
-    '/storage/emulated/0/Music': ['Mixes', 'Podcasts'],
-  };
+  bool _loading = false;
+  String? _error;
+  List<String> _children = [];
 
   @override
   void initState() {
     super.initState();
-    _currentPath = widget.initialPath;
+    _currentPath = widget.initialPath.isNotEmpty
+        ? widget.initialPath
+        : '/storage/emulated/0/Download';
+    _checkPermissionAndLoad();
   }
 
-  List<String> get _children => _folders[_currentPath] ?? [];
+  Future<void> _checkPermissionAndLoad() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    final granted = await NdmAndroidBridge.isStoragePermissionGranted();
+    if (!mounted) return;
+    _storageGranted = granted;
+    _loadCurrentDir();
+  }
+
+  void _loadCurrentDir() {
+    final found = <String>[];
+    String? err;
+    try {
+      final dir = Directory(_currentPath);
+      if (!dir.existsSync()) {
+        // Walk up to nearest existing parent
+        var p = _currentPath;
+        while (!Directory(p).existsSync()) {
+          final idx = p.lastIndexOf('/');
+          if (idx <= 0) break;
+          p = p.substring(0, idx);
+        }
+        if (Directory(p).existsSync()) {
+          _currentPath = p;
+        }
+      }
+      final entries = Directory(_currentPath).listSync(followLinks: false);
+      for (final e in entries) {
+        if (e is Directory) {
+          final segs = e.path.split('/');
+          final name = segs.isNotEmpty ? segs.last : e.path;
+          if (name.isNotEmpty && !name.startsWith('.')) {
+            found.add(name);
+          }
+        }
+      }
+      found.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    } catch (e) {
+      err = 'Cannot read directory (grant All Files Access if denied).';
+    }
+    if (!mounted) return;
+    setState(() {
+      _children = found;
+      _error = err;
+      _loading = false;
+    });
+  }
 
   String? get _parentPath {
     final idx = _currentPath.lastIndexOf('/');
     if (idx <= 0) return null;
     final parent = _currentPath.substring(0, idx);
-    return parent.startsWith('/storage/emulated/0') ? parent : null;
+    if (parent.length < '/storage/emulated/0'.length &&
+        _currentPath.startsWith('/storage/emulated/0')) {
+      return null;
+    }
+    return parent.isEmpty ? '/' : parent;
   }
 
   void _showNewFolderDialog() {
@@ -81,24 +136,31 @@ class _DirectoryPickerSheetState extends State<_DirectoryPickerSheet> {
             ),
           ),
           actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
             FilledButton(
-              onPressed: () {
+              onPressed: () async {
                 final name = ctrl.text.trim();
-                if (name.isEmpty || name.contains('/') || name.contains('\\')) {
-                  setDialogState(() => error = 'Invalid folder name');
+                if (name.isEmpty) {
+                  setDialogState(() => error = 'Enter a folder name');
                   return;
                 }
-                if (_children.contains(name)) {
-                  setDialogState(() => error = 'Folder already exists');
+                if (name.contains('/') || name.contains('\\')) {
+                  setDialogState(() => error = 'Invalid characters in name');
                   return;
                 }
-                setState(() {
-                  _folders.putIfAbsent(_currentPath, () => []);
-                  _folders[_currentPath]!.add(name);
-                  _folders['$_currentPath/$name'] = [];
-                });
-                Navigator.pop(ctx);
+                try {
+                  final newDir = Directory('$_currentPath/$name');
+                  if (!await newDir.exists()) {
+                    await newDir.create(recursive: true);
+                  }
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  _loadCurrentDir();
+                } catch (e) {
+                  setDialogState(() => error = 'Permission denied or invalid path');
+                }
               },
               child: const Text('Create'),
             ),
@@ -108,56 +170,16 @@ class _DirectoryPickerSheetState extends State<_DirectoryPickerSheet> {
     );
   }
 
-  void _showStorageRoots() {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final p = ctx.neo;
-        return Container(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(NeoRadii.bottomSheetTop),
-            ),
-            border: Border.all(color: p.cardBorder),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                child: Text('Storage Roots',
-                    style: TextStyle(
-                        color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
-              ),
-              ..._roots.map((r) => ListTile(
-                    leading: Icon(Icons.sd_storage_outlined, color: p.accentBright),
-                    title: Text(r, style: TextStyle(color: p.textPrimary, fontSize: 13.5)),
-                    onTap: () {
-                      setState(() => _currentPath = r);
-                      Navigator.pop(ctx);
-                    },
-                  )),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
     final parent = _parentPath;
-    final isDownloads = _currentPath.startsWith('/storage/emulated/0/Download');
-    final canWrite = _storageGranted || isDownloads;
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.72,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 18),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.80,
+      ),
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: const BorderRadius.vertical(
@@ -166,49 +188,66 @@ class _DirectoryPickerSheetState extends State<_DirectoryPickerSheet> {
         border: Border.all(color: p.cardBorder),
       ),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Center(
+            child: Container(
+              width: 40,
+              height: 4,
+              margin: const EdgeInsets.only(bottom: 12),
+              decoration: BoxDecoration(
+                color: p.textSecondary.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(NeoRadii.pill),
+              ),
+            ),
+          ),
           Row(
             children: [
+              Icon(Icons.folder_open_rounded, color: p.accentBright),
+              const SizedBox(width: 8),
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(widget.title,
-                        style: TextStyle(
-                            color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
-                    Text(
-                      _currentPath,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                    ),
-                  ],
+                child: Text(
+                  widget.title,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 18,
+                    fontWeight: FontWeight.w800,
+                  ),
                 ),
               ),
               IconButton(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                tooltip: 'New Folder',
+                onPressed: _showNewFolderDialog,
+                icon: Icon(Icons.create_new_folder_outlined, color: p.accentBright),
+              ),
+              IconButton(
                 onPressed: () => Navigator.pop(context),
                 icon: Icon(Icons.close_rounded, color: p.textSecondary),
               ),
             ],
           ),
-          if (!canWrite) ...[
+          if (!_storageGranted) ...[
             const SizedBox(height: 8),
             NeoCard(
               borderRadius: 16,
               borderColor: p.statusMerging,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               child: Row(
                 children: [
                   Icon(Icons.warning_amber_rounded, color: p.statusMerging, size: 20),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text('Storage permission required for this folder',
-                        style: TextStyle(color: p.textPrimary, fontSize: 12)),
+                    child: Text(
+                      'All Files Access is required to browse and create folders in shared storage.',
+                      style: TextStyle(color: p.textPrimary, fontSize: 12),
+                    ),
                   ),
                   TextButton(
-                    onPressed: () => setState(() => _storageGranted = true),
+                    onPressed: () async {
+                      await NdmAndroidBridge.requestStoragePermission();
+                      await _checkPermissionAndLoad();
+                    },
                     child: const Text('Grant'),
                   ),
                 ],
@@ -216,61 +255,105 @@ class _DirectoryPickerSheetState extends State<_DirectoryPickerSheet> {
             ),
           ],
           const SizedBox(height: 10),
-          Expanded(
-            child: ListView(
-              children: [
-                if (parent != null)
-                  ListTile(
-                    leading: Icon(Icons.drive_folder_upload_outlined, color: p.textSecondary),
-                    title: const Text('..'),
-                    subtitle: const Text('Parent folder'),
-                    onTap: () => setState(() => _currentPath = parent),
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: _roots.map((root) {
+                final label = root == '/storage/emulated/0'
+                    ? 'Internal'
+                    : root.split('/').last;
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(label),
+                    selected: _currentPath == root,
+                    onSelected: (_) {
+                      _currentPath = root;
+                      _loadCurrentDir();
+                    },
                   ),
-                if (_children.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(28),
-                    child: Center(
-                      child: Text('Folder is empty', style: TextStyle(color: p.textSecondary)),
-                    ),
-                  )
-                else
-                  ..._children.map((name) => ListTile(
-                        leading: Icon(Icons.folder_rounded, color: p.accentBright),
-                        title: Text(name, style: TextStyle(color: p.textPrimary)),
-                        trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
-                        onTap: () => setState(() => _currentPath = '$_currentPath/$name'),
-                      )),
-              ],
+                );
+              }).toList(),
             ),
           ),
-          const SizedBox(height: 10),
-          Row(
-            children: [
-              IconButton.outlined(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                tooltip: 'Storage roots',
-                onPressed: _showStorageRoots,
-                icon: Icon(Icons.sd_storage_outlined, color: p.textPrimary),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: SizedBox(
-                  height: 48,
-                  child: FilledButton(
-                    style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                    onPressed: canWrite ? () => Navigator.pop(context, _currentPath) : null,
-                    child: const Text('Select Folder'),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: p.surfaceAlt,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: p.cardBorder),
+            ),
+            child: Text(
+              _currentPath,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: _loading
+                ? const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator()))
+                : ListView(
+                    shrinkWrap: true,
+                    children: [
+                      if (parent != null)
+                        ListTile(
+                          leading: Icon(Icons.drive_folder_upload_rounded, color: p.accentBright),
+                          title: const Text('.. (Parent Folder)'),
+                          onTap: () {
+                            _currentPath = parent;
+                            _loadCurrentDir();
+                          },
+                        ),
+                      if (_error != null)
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            _error!,
+                            style: TextStyle(color: p.statusError, fontSize: 12.5),
+                          ),
+                        )
+                      else if (_children.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Center(
+                            child: Text(
+                              'No subfolders here — tap + to create one.',
+                              style: TextStyle(color: p.textSecondary, fontSize: 13),
+                            ),
+                          ),
+                        )
+                      else
+                        ..._children.map((name) {
+                          final full = _currentPath == '/' ? '/$name' : '$_currentPath/$name';
+                          return ListTile(
+                            leading: Icon(Icons.folder_rounded, color: p.accentBright),
+                            title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                            trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+                            onTap: () {
+                              _currentPath = full;
+                              _loadCurrentDir();
+                            },
+                          );
+                        }),
+                    ],
                   ),
-                ),
+          ),
+          const SizedBox(height: 12),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                minimumSize: const Size.fromHeight(48),
               ),
-              const SizedBox(width: 10),
-              IconButton.outlined(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                tooltip: 'New folder',
-                onPressed: _showNewFolderDialog,
-                icon: Icon(Icons.create_new_folder_outlined, color: p.accentBright),
-              ),
-            ],
+              onPressed: () => Navigator.pop(context, _currentPath),
+              icon: const Icon(Icons.check_rounded),
+              label: const Text('Use This Folder'),
+            ),
           ),
         ],
       ),

@@ -14,7 +14,7 @@ extern "C" {
 #define NDM_API __attribute__((visibility("default")))
 #endif
 
-// Returns static engine version string, e.g. "NDM-C++20-2.0.0".
+// Returns static engine version string, e.g. "NDM-C++20-2.1.0".
 NDM_API const char* ndm_engine_version(void);
 
 // Computes streaming checksum of a file on disk.
@@ -51,7 +51,11 @@ NDM_API int32_t ndm_resolve_duplicate_path(
     size_t out_len
 );
 
-// Matches filename/URL against comma/newline-separated rules.
+// Case-insensitive wildcard matcher supporting '*' and '?'.
+// Returns 1 if matched, 0 otherwise.
+NDM_API int32_t ndm_wildcard_match(const char* text, const char* pattern);
+
+// Matches filename/URL against `Category=ext1 ext2 *pattern*` lines.
 // Returns 1 if matched (writes category name to out_name), 0 if no match.
 NDM_API int32_t ndm_match_category_ext(
     const char* filename,
@@ -61,9 +65,37 @@ NDM_API int32_t ndm_match_category_ext(
     size_t out_len
 );
 
-// AdBlock fast host/pattern matcher core.
-// Load newline-separated domains/substrings.
+// Classifies a sniffed URL into grabber metadata.
+// Writes "<group>\t<format>\t<title>\t<hasVideo>\t<hasAudio>\t<autoMerge>" into out_buf.
+// Returns 1 if valid downloadable media/file, 0 if ignored (ad/asset/webpage), <0 on error.
+NDM_API int32_t ndm_classify_media_url(
+    const char* url,
+    char* out_buf,
+    size_t out_len
+);
+
+// Parses an HLS (.m3u8) master or media playlist and resolves relative URLs against base_url.
+// Output lines (tab-separated):
+//   Master:
+//     TYPE\tMASTER
+//     VARIANT\t<resolution>\t<bandwidth>\t<codecs>\t<url>
+//     AUDIO\t<name>\t<lang>\t<url>
+//   Media:
+//     TYPE\tMEDIA\t<duration_sec>\t<encrypted:0|1>
+//     INIT\t<url>
+//     SEG\t<url>
+// Returns 0 on success, negative on invalid/buffer-too-small.
+NDM_API int32_t ndm_parse_hls_playlist(
+    const char* playlist_text,
+    const char* base_url,
+    char* out_buf,
+    size_t out_len
+);
+
+// AdBlock fast host/pattern matcher core (supports ||domain^, @@||allow^, hosts, substrings).
+NDM_API void ndm_adblock_clear_rules(void);
 NDM_API int32_t ndm_adblock_load_rules(const char* rules_text);
+NDM_API int32_t ndm_adblock_append_rules(const char* rules_text);
 NDM_API int32_t ndm_adblock_rule_count(void);
 // Returns 1 if URL should be blocked, 0 otherwise.
 NDM_API int32_t ndm_adblock_should_block(const char* url);

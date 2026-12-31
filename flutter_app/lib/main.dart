@@ -1,7 +1,9 @@
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'engine/ndm_android_bridge.dart';
 import 'engine/ndm_downloader.dart';
 import 'engine/ndm_storage.dart';
 import 'models/demo_models.dart';
@@ -12,10 +14,12 @@ import 'screens/onboarding_screen.dart';
 import 'screens/settings_screen.dart';
 import 'theme/neo_themes.dart';
 import 'widgets/add_download_sheet.dart';
+import 'widgets/download_detail_sheet.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NdmStorage.init();
+  await reloadAdBlockEngineFromDisk();
   runApp(const NdmApp());
 }
 
@@ -146,6 +150,8 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   int _nextId = 100;
   late final List<DemoDownload> _downloads;
   late final NdmDownloadManager _manager;
+  List<({String label, String url})> _liveBrowserLinks = [];
+  String? _pendingBrowserUrl;
 
   @override
   void initState() {
@@ -159,7 +165,36 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         if (mounted) setState(() {});
         NdmStorage.saveDownloads(_downloads);
       },
+      onCompleted: (item) {
+        if (!mounted || !NdmStorage.showFinishWindow) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Finished: ${item.name}'),
+            action: SnackBarAction(
+              label: 'Open',
+              onPressed: () => NdmAndroidBridge.openFile(item.fullPath),
+            ),
+          ),
+        );
+      },
     );
+    _manager.refreshMissingStatus(_downloads);
+
+    NdmAndroidBridge.setEventHandler(
+      onSharedUrl: (url) {
+        if (!mounted) return;
+        _openAddSheet(initialUrl: url);
+      },
+      onNotificationPauseAll: _pauseAll,
+      onNotificationStopAll: _pauseAll,
+    );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final shared = await NdmAndroidBridge.getInitialSharedUrl();
+      if (shared != null && shared.isNotEmpty && mounted) {
+        _openAddSheet(initialUrl: shared);
+      }
+    });
   }
 
   @override
@@ -167,6 +202,21 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     _manager.pauseAll();
     NdmStorage.saveDownloads(_downloads);
     super.dispose();
+  }
+
+  void _pauseAll() {
+    _manager.pauseAll();
+    if (!mounted) return;
+    setState(() {
+      for (final d in _downloads) {
+        if (d.isRunning) {
+          d.status = DownloadStatus.paused;
+          d.speedBps = 0;
+          d.speedLabel = 'Paused';
+        }
+      }
+    });
+    NdmStorage.saveDownloads(_downloads);
   }
 
   void _openAddMenu() {
@@ -218,19 +268,40 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
               ListTile(
                 leading: Icon(Icons.layers_outlined, color: p.statusAudio),
                 title: const Text('Batch Download'),
-                subtitle: const Text('Expand patterns like ep_[01-10].mp4'),
+                subtitle: const Text('Expand wildcard * ranges (1–1000)'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  _openAddSheet(
-                    initialBatch: true,
-                    initialUrl: 'https://example.com/ep_[01-05].mp4',
-                  );
+                  _openAddSheet(initialBatch: true);
                 },
               ),
             ],
           ),
         );
       },
+    );
+  }
+
+  void _openDetailModal(DemoDownload item) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => DownloadDetailSheet(
+        item: item,
+        onTogglePause: () {
+          if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
+            _manager.startDownload(item);
+          } else if (item.status != DownloadStatus.completed) {
+            _manager.pauseDownload(item.id);
+          }
+        },
+        onRemove: () => _removeItem(item, false),
+        onRename: () {},
+        onChanged: () {
+          if (mounted) setState(() {});
+          NdmStorage.saveDownloads(_downloads);
+        },
+      ),
     );
   }
 
@@ -244,104 +315,175 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AddDownloadSheet(
-        queueNames: const ['Default'],
         initialBatch: initialBatch,
         initialUrl: initialUrl,
         initialName: initialName,
-        onAdd: ({
-          required String url,
-          required String name,
-          required String queueName,
-          required int threads,
-          required bool isBatch,
-          List<String>? batchUrls,
-        }) {
-          final urls = (isBatch && batchUrls != null && batchUrls.isNotEmpty)
-              ? batchUrls
-              : [url];
+        onOpenInBrowser: (url) {
           setState(() {
-            for (final u in urls) {
-              final derived = (!isBatch && name.isNotEmpty)
-                  ? name
-                  : (u.split('/').last.split('?').first.isNotEmpty
-                      ? u.split('/').last.split('?').first
-                      : 'download_$_nextId.bin');
-              final item = DemoDownload(
-                id: _nextId++,
-                name: derived,
-                url: u,
-                kind: u.toLowerCase().contains('.m3u8') ? 'HLS' : 'HTTP',
-                status: DownloadStatus.downloading,
-                category: guessCategory(derived),
-                queueName: queueName,
-                progress: 0.0,
-                sizeBytes: 0,
-                downloadedLabel: '0 B',
-                totalLabel: '—',
-                speedLabel: 'Connecting…',
-                etaLabel: '—',
-                threads: threads,
-                folder: NdmStorage.defaultFolder,
-                parts: const [],
-              );
-              _downloads.insert(0, item);
-              _manager.startDownload(item);
-            }
-            _tab = 0;
+            _pendingBrowserUrl = url;
+            _tab = 1;
           });
-          NdmStorage.saveDownloads(_downloads);
         },
+        onAdd: _handleAddPayload,
       ),
     );
   }
 
-  void _addGrabbedMedia(DemoGrabbedMedia media) {
-    _downloads.insert(
-      0,
-      DemoDownload(
-        id: _nextId++,
-        name: '${media.title}.${media.format.toLowerCase() == "mp3" ? "mp3" : (media.format.toLowerCase() == "zip" ? "zip" : "mp4")}',
-        url: media.url,
-        kind: media.format == 'HLS' ? 'HLS' : 'HTTP',
-        status: media.group == 'Audio' ? DownloadStatus.audio : DownloadStatus.downloading,
-        category: media.group == 'Audio'
-            ? MediaCategory.music
-            : (media.group == 'Files' ? MediaCategory.archives : MediaCategory.videos),
-        queueName: 'Default',
-        progress: 0.06,
-        sizeBytes: media.sizeBytes,
-        downloadedLabel: '2.1 MB',
-        totalLabel: media.sizeLabel,
-        speedLabel: '9.4 MB/s',
-        etaLabel: '—',
-        threads: 6,
-        parts: const [
-          DemoPart(index: 1, progress: 0.12, active: true),
-          DemoPart(index: 2, progress: 0.06, active: true),
-          DemoPart(index: 3, progress: 0.04, active: true),
-          DemoPart(index: 4, progress: 0.0, active: false),
-        ],
-      ),
+  void _handleAddPayload(AddDownloadPayload payload) {
+    final urls = (payload.isBatch && payload.batchUrls != null && payload.batchUrls!.isNotEmpty)
+        ? payload.batchUrls!
+        : [payload.url];
+
+    // Duplicate strategy 3: Update link of matching filename; 4: Show downloaded file
+    if (!payload.isBatch && payload.duplicateStrategy == 3) {
+      final existing = _downloads.cast<DemoDownload?>().firstWhere(
+            (d) => d != null && d.name == payload.name && payload.name.isNotEmpty,
+            orElse: () => null,
+          );
+      if (existing != null) {
+        existing.url = payload.url;
+        existing.status = DownloadStatus.paused;
+        setState(() => _tab = 0);
+        _manager.startDownload(existing);
+        NdmStorage.saveDownloads(_downloads);
+        return;
+      }
+    }
+    if (!payload.isBatch && payload.duplicateStrategy == 4) {
+      final existing = _downloads.cast<DemoDownload?>().firstWhere(
+            (d) => d != null && d.url == payload.url,
+            orElse: () => null,
+          );
+      if (existing != null) {
+        NdmAndroidBridge.openFile(existing.fullPath);
+        return;
+      }
+    }
+
+    DemoDownload? firstAdded;
+    setState(() {
+      for (final u in urls) {
+        final derived = (!payload.isBatch && payload.name.isNotEmpty)
+            ? payload.name
+            : (u.split('/').last.split('?').first.isNotEmpty
+                ? u.split('/').last.split('?').first
+                : 'download_$_nextId.bin');
+        final isHls = payload.downloaderMode == 'HLS' ||
+            (payload.downloaderMode == 'Auto' && u.toLowerCase().contains('.m3u8'));
+        final item = DemoDownload(
+          id: _nextId++,
+          name: derived,
+          url: u,
+          kind: isHls ? 'HLS' : 'HTTP',
+          status: DownloadStatus.downloading,
+          category: guessCategory(derived),
+          categoryLabel: payload.categoryName,
+          progress: 0.0,
+          sizeBytes: 0,
+          downloadedLabel: '0 B',
+          totalLabel: '—',
+          speedLabel: 'Connecting…',
+          etaLabel: '—',
+          threads: payload.threads,
+          folder: payload.folder,
+          speedLimitKb: payload.extraConfig.speedLimitKb,
+          userAgent: payload.extraConfig.userAgent,
+          referer: payload.extraConfig.downloadPage,
+          username: payload.extraConfig.username,
+          password: payload.extraConfig.password,
+          checksumAlgorithm: payload.extraConfig.checksumAlgorithm,
+          expectedChecksum: payload.extraConfig.checksumValue,
+          duplicateStrategy: payload.duplicateStrategy,
+          useFfmpegMp4Conversion: payload.extraConfig.useFfmpegMp4Conversion,
+          parts: const [],
+        );
+        firstAdded ??= item;
+        _downloads.insert(0, item);
+        _manager.startDownload(item);
+      }
+      _tab = 0;
+    });
+    NdmStorage.saveDownloads(_downloads);
+
+    final itemToShow = firstAdded;
+    if (!payload.isBatch && itemToShow != null && NdmStorage.autoShowProgressSheet) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _openDetailModal(itemToShow);
+      });
+    }
+  }
+
+  void _addGrabbedMediaReal(DemoGrabbedMedia media) {
+    final lowerName = media.title.toLowerCase();
+    final ext = media.format == 'HLS'
+        ? 'ts'
+        : media.format.toLowerCase();
+    final fileName = lowerName.contains('.') ? media.title : '${media.title}.$ext';
+    final isHls = media.format == 'HLS' || media.url.toLowerCase().contains('.m3u8');
+
+    final item = DemoDownload(
+      id: _nextId++,
+      name: fileName,
+      url: media.url,
+      kind: isHls ? 'HLS' : 'HTTP',
+      status: media.group == 'Audio' ? DownloadStatus.audio : DownloadStatus.downloading,
+      category: media.group == 'Audio'
+          ? MediaCategory.music
+          : (media.group == 'Files' ? MediaCategory.archives : MediaCategory.videos),
+      categoryLabel: media.group,
+      progress: 0.0,
+      sizeBytes: 0,
+      downloadedLabel: '0 B',
+      totalLabel: '—',
+      speedLabel: 'Connecting…',
+      etaLabel: '—',
+      threads: NdmStorage.defaultThreads,
+      folder: NdmStorage.defaultFolder,
+      parts: const [],
     );
+    _downloads.insert(0, item);
+    _manager.startDownload(item);
+  }
+
+  void _removeItem(DemoDownload item, bool deleteFile) {
+    _manager.pauseDownload(item.id);
+    if (deleteFile) {
+      try {
+        final f = File(item.fullPath);
+        if (f.existsSync()) f.deleteSync();
+        final part = File('${item.fullPath}.part');
+        if (part.existsSync()) part.deleteSync();
+      } catch (_) {}
+    }
+    setState(() => _downloads.remove(item));
+    NdmStorage.saveDownloads(_downloads);
   }
 
   void _handleBulkDelete(String mode) {
+    _manager.refreshMissingStatus(_downloads);
     setState(() {
       switch (mode) {
         case 'missing':
-          _downloads.removeWhere((d) => d.status == DownloadStatus.failed);
+          _downloads.removeWhere(
+            (d) => d.isMissingOnDisk || (d.status == DownloadStatus.failed && !File(d.fullPath).existsSync()),
+          );
           break;
         case 'finished':
           _downloads.removeWhere((d) => d.status == DownloadStatus.completed);
           break;
         case 'unfinished':
+          for (final d in _downloads) {
+            if (d.status != DownloadStatus.completed) _manager.pauseDownload(d.id);
+          }
           _downloads.removeWhere((d) => d.status != DownloadStatus.completed);
           break;
         case 'all':
+          _manager.pauseAll();
           _downloads.clear();
           break;
       }
     });
+    NdmStorage.saveDownloads(_downloads);
   }
 
   void _openAdBlock() {
@@ -355,54 +497,65 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     final body = switch (_tab) {
       0 => DownloadsScreen(
           downloads: _downloads,
+          totalSpeedLabel: _manager.totalSpeedLabel(_downloads),
           onOpenAddMenu: _openAddMenu,
           onOpenBrowser: () => setState(() => _tab = 1),
           onOpenSettings: () => setState(() => _tab = 2),
-          onStopAll: () {
-            _manager.pauseAll();
-            setState(() {
-              for (final d in _downloads) {
-                if (d.status == DownloadStatus.downloading ||
-                    d.status == DownloadStatus.audio ||
-                    d.status == DownloadStatus.merging) {
-                  d.status = DownloadStatus.paused;
-                  d.speedLabel = 'Paused';
-                }
-              }
-            });
-            NdmStorage.saveDownloads(_downloads);
-          },
+          onStopAll: _pauseAll,
           onDeleteBulkMode: _handleBulkDelete,
           onTogglePause: (item) {
-            if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
+            if (item.status == DownloadStatus.completed) {
+              NdmAndroidBridge.openFile(item.fullPath);
+            } else if (item.status == DownloadStatus.paused ||
+                item.status == DownloadStatus.failed ||
+                item.status == DownloadStatus.queued) {
               _manager.startDownload(item);
-            } else if (item.status != DownloadStatus.completed) {
+            } else {
               _manager.pauseDownload(item.id);
               setState(() {
                 item.status = DownloadStatus.paused;
+                item.speedBps = 0;
                 item.speedLabel = 'Paused';
               });
               NdmStorage.saveDownloads(_downloads);
             }
           },
-          onRemove: (item) {
+          onRedownload: (item) {
             _manager.pauseDownload(item.id);
-            setState(() => _downloads.remove(item));
+            try {
+              final f = File(item.fullPath);
+              if (f.existsSync()) f.deleteSync();
+              final part = File('${item.fullPath}.part');
+              if (part.existsSync()) part.deleteSync();
+            } catch (_) {}
+            item.progress = 0.0;
+            item.downloadedLabel = '0 B';
+            item.parts = const [];
+            item.isMissingOnDisk = false;
+            _manager.startDownload(item);
             NdmStorage.saveDownloads(_downloads);
           },
+          onRemove: _removeItem,
           onRename: (item, newName) {
             setState(() => item.name = newName);
             NdmStorage.saveDownloads(_downloads);
           },
+          onChanged: () {
+            if (mounted) setState(() {});
+            NdmStorage.saveDownloads(_downloads);
+          },
+          getBrowserImportLinks: () => _liveBrowserLinks,
         ),
       1 => BrowserScreen(
           onOpenAdBlock: _openAdBlock,
           onReturnHome: () => setState(() => _tab = 0),
+          openUrlRequest: _pendingBrowserUrl,
+          onOpenUrlHandled: () => setState(() => _pendingBrowserUrl = null),
+          onLiveLinksChanged: (links) => _liveBrowserLinks = links,
           onDownloadGrabbed: (media) {
-            final ext = media.format.toLowerCase() == 'mp3'
-                ? 'mp3'
-                : (media.format.toLowerCase() == 'zip' ? 'zip' : 'mp4');
-            final fileName = '${media.title}.$ext';
+            final lowerName = media.title.toLowerCase();
+            final ext = media.format == 'HLS' ? 'ts' : media.format.toLowerCase();
+            final fileName = lowerName.contains('.') ? media.title : '${media.title}.$ext';
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
               _openAddSheet(
@@ -415,10 +568,11 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           onDownloadBulk: (list) {
             setState(() {
               for (final m in list) {
-                _addGrabbedMedia(m);
+                _addGrabbedMediaReal(m);
               }
               _tab = 0;
             });
+            NdmStorage.saveDownloads(_downloads);
           },
         ),
       _ => SettingsScreen(

@@ -1,23 +1,8 @@
 import 'package:flutter/material.dart';
+import '../engine/ndm_storage.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
 import '../widgets/neo_card.dart';
-
-class NeoCategoryRule {
-  String name;
-  IconData icon;
-  String fileTypes;
-  String urlPatterns;
-  String defaultFolder;
-
-  NeoCategoryRule({
-    required this.name,
-    required this.icon,
-    required this.fileTypes,
-    this.urlPatterns = '',
-    required this.defaultFolder,
-  });
-}
 
 const List<IconData> kCuratedCategoryIcons = [
   Icons.movie_outlined, Icons.music_note_outlined, Icons.folder_zip_outlined,
@@ -34,44 +19,10 @@ const List<IconData> kCuratedCategoryIcons = [
   Icons.inventory_2_outlined, Icons.build_outlined, Icons.apps_rounded,
 ];
 
-List<NeoCategoryRule> buildDefaultCategories() => [
-      NeoCategoryRule(
-        name: 'Compressed',
-        icon: Icons.folder_zip_outlined,
-        fileTypes: 'zip rar 7z tar gz',
-        defaultFolder: '/storage/emulated/0/Download/NDM/Compressed',
-      ),
-      NeoCategoryRule(
-        name: 'Programs',
-        icon: Icons.android_outlined,
-        fileTypes: 'apk exe msi deb dmg',
-        defaultFolder: '/storage/emulated/0/Download/NDM/Programs',
-      ),
-      NeoCategoryRule(
-        name: 'Videos',
-        icon: Icons.movie_outlined,
-        fileTypes: 'mp4 mkv webm avi mov m3u8',
-        defaultFolder: '/storage/emulated/0/Download/NDM/Videos',
-      ),
-      NeoCategoryRule(
-        name: 'Music',
-        icon: Icons.music_note_outlined,
-        fileTypes: 'mp3 m4a flac wav ogg aac',
-        defaultFolder: '/storage/emulated/0/Download/NDM/Music',
-      ),
-      NeoCategoryRule(
-        name: 'Pictures',
-        icon: Icons.image_outlined,
-        fileTypes: 'jpg jpeg png webp gif svg',
-        defaultFolder: '/storage/emulated/0/Download/NDM/Pictures',
-      ),
-      NeoCategoryRule(
-        name: 'Documents',
-        icon: Icons.description_outlined,
-        fileTypes: 'pdf doc docx xls xlsx ppt epub txt',
-        defaultFolder: '/storage/emulated/0/Download/NDM/Documents',
-      ),
-    ];
+IconData categoryIconAt(int index) {
+  if (index < 0 || index >= kCuratedCategoryIcons.length) return Icons.folder_outlined;
+  return kCuratedCategoryIcons[index];
+}
 
 class CategoriesScreen extends StatefulWidget {
   const CategoriesScreen({super.key});
@@ -81,20 +32,24 @@ class CategoriesScreen extends StatefulWidget {
 }
 
 class _CategoriesScreenState extends State<CategoriesScreen> {
-  late List<NeoCategoryRule> _categories;
+  late List<StoredCategoryRule> _categories;
 
   @override
   void initState() {
     super.initState();
-    _categories = buildDefaultCategories();
+    _categories = NdmStorage.loadCategories();
   }
 
-  void _openCategoryEditor({NeoCategoryRule? existing}) {
+  void _save() {
+    NdmStorage.saveCategories(_categories);
+  }
+
+  void _openCategoryEditor({StoredCategoryRule? existing}) {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final typesCtrl = TextEditingController(text: existing?.fileTypes ?? '');
     final urlsCtrl = TextEditingController(text: existing?.urlPatterns ?? '');
-    String folder = existing?.defaultFolder ?? '/storage/emulated/0/Download/NDM';
-    IconData icon = existing?.icon ?? Icons.folder_outlined;
+    String folder = existing?.defaultFolder ?? NdmStorage.defaultFolder;
+    int iconIndex = existing?.iconIndex ?? 27;
     bool useTypes = typesCtrl.text.isNotEmpty || existing == null;
     bool useUrls = urlsCtrl.text.isNotEmpty;
     bool usePath = true;
@@ -156,15 +111,15 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                                   return InkWell(
                                     borderRadius: BorderRadius.circular(12),
                                     onTap: () {
-                                      setSheetState(() => icon = ic);
+                                      setSheetState(() => iconIndex = idx);
                                       Navigator.pop(iconCtx);
                                     },
                                     child: Container(
                                       decoration: BoxDecoration(
-                                        color: ic == icon ? p.accentSoft : p.surfaceAlt,
+                                        color: idx == iconIndex ? p.accentSoft : p.surfaceAlt,
                                         borderRadius: BorderRadius.circular(12),
                                         border: Border.all(
-                                          color: ic == icon ? p.borderActive : p.cardBorder,
+                                          color: idx == iconIndex ? p.borderActive : p.cardBorder,
                                         ),
                                       ),
                                       child: Icon(ic, color: p.accentBright, size: 22),
@@ -183,7 +138,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(color: p.borderActive),
                           ),
-                          child: Icon(icon, color: p.accentBright),
+                          child: Icon(categoryIconAt(iconIndex), color: p.accentBright),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -193,7 +148,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                           style: TextStyle(color: p.textPrimary),
                           decoration: const InputDecoration(
                             labelText: 'Category Name',
-                            hintText: 'Something...',
+                            hintText: 'e.g. APKs, Courses…',
                           ),
                         ),
                       ),
@@ -227,7 +182,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                       maxLines: 2,
                       style: TextStyle(color: p.textPrimary, fontSize: 13),
                       decoration: const InputDecoration(
-                        hintText: 'dl.example.com/pics example.com/*/path',
+                        hintText: '*.host.com/media/*',
                       ),
                     ),
                   CheckboxListTile(
@@ -266,6 +221,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                           style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
                           onPressed: () {
                             setState(() => _categories.remove(existing));
+                            _save();
                             Navigator.pop(ctx);
                           },
                           child: Text('Delete', style: TextStyle(color: p.statusError)),
@@ -281,20 +237,21 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                             setState(() {
                               if (existing != null) {
                                 existing.name = n;
-                                existing.icon = icon;
+                                existing.iconIndex = iconIndex;
                                 existing.fileTypes = useTypes ? typesCtrl.text.trim() : '';
                                 existing.urlPatterns = useUrls ? urlsCtrl.text.trim() : '';
                                 existing.defaultFolder = folder;
                               } else {
-                                _categories.add(NeoCategoryRule(
+                                _categories.add(StoredCategoryRule(
                                   name: n,
-                                  icon: icon,
+                                  iconIndex: iconIndex,
                                   fileTypes: useTypes ? typesCtrl.text.trim() : '',
                                   urlPatterns: useUrls ? urlsCtrl.text.trim() : '',
                                   defaultFolder: folder,
                                 ));
                               }
                             });
+                            _save();
                             Navigator.pop(ctx);
                           },
                           child: Text(existing == null ? 'Add' : 'Save'),
@@ -321,7 +278,10 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
           IconButton(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             tooltip: 'Reset to default',
-            onPressed: () => setState(() => _categories = buildDefaultCategories()),
+            onPressed: () {
+              setState(() => _categories = buildDefaultStoredCategories());
+              _save();
+            },
             icon: const Icon(Icons.restore_rounded),
           ),
           IconButton(
@@ -341,6 +301,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
             final moved = _categories.removeAt(oldIdx);
             _categories.insert(newIdx, moved);
           });
+          _save();
         },
         itemBuilder: (ctx, i) {
           final c = _categories[i];
@@ -358,7 +319,7 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                     color: p.accentSoft,
                     borderRadius: BorderRadius.circular(14),
                   ),
-                  child: Icon(c.icon, color: p.accentBright),
+                  child: Icon(categoryIconAt(c.iconIndex), color: p.accentBright),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -367,10 +328,14 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
                     children: [
                       Text(c.name,
                           style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700)),
-                      Text(c.fileTypes.isEmpty ? 'No extensions' : c.fileTypes,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: p.textSecondary, fontSize: 12)),
+                      Text(
+                        c.fileTypes.isEmpty
+                            ? (c.urlPatterns.isEmpty ? 'No rules' : c.urlPatterns)
+                            : c.fileTypes,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.textSecondary, fontSize: 12),
+                      ),
                     ],
                   ),
                 ),

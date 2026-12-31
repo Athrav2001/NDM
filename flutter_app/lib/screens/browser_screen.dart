@@ -1,9 +1,11 @@
-import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../engine/ndm_android_bridge.dart';
 import '../engine/ndm_ffi.dart';
 import '../engine/ndm_storage.dart';
 import '../models/demo_models.dart';
@@ -16,6 +18,9 @@ class BrowserScreen extends StatefulWidget {
   final void Function(List<DemoGrabbedMedia> mediaList) onDownloadBulk;
   final VoidCallback onOpenAdBlock;
   final VoidCallback onReturnHome;
+  final void Function(List<({String label, String url})> links)? onLiveLinksChanged;
+  final String? openUrlRequest;
+  final VoidCallback? onOpenUrlHandled;
 
   const BrowserScreen({
     super.key,
@@ -23,6 +28,9 @@ class BrowserScreen extends StatefulWidget {
     required this.onDownloadBulk,
     required this.onOpenAdBlock,
     required this.onReturnHome,
+    this.onLiveLinksChanged,
+    this.openUrlRequest,
+    this.onOpenUrlHandled,
   });
 
   @override
@@ -37,10 +45,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   double _loadProgress = 0.0;
   late final WebViewController _webCtrl;
   final List<DemoGrabbedMedia> _grabbedMedia = [];
+  final Set<String> _expandedHlsUrls = {};
 
-  final List<DemoBrowserTab> _tabs = [
-    DemoBrowserTab(id: 1, title: 'NDM Browser Home', url: ''),
-  ];
+  late final List<DemoBrowserTab> _tabs;
   int _activeTabIndex = 0;
 
   late final List<DemoBookmark> _bookmarks;
@@ -62,7 +69,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     (name: 'Reddit', url: 'https://reddit.com', icon: Icons.forum_outlined),
     (name: 'GitHub', url: 'https://github.com', icon: Icons.code_rounded),
     (name: 'Wikipedia', url: 'https://wikipedia.org', icon: Icons.menu_book_outlined),
-    (name: 'Facebook', url: 'https://facebook.com', icon: Icons.groups_outlined),
+    (name: 'Archive', url: 'https://archive.org', icon: Icons.video_library_outlined),
     (name: 'Twitch', url: 'https://twitch.tv', icon: Icons.live_tv_outlined),
   ];
 
@@ -73,11 +80,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     super.initState();
     _adBlockEnabled = NdmStorage.browserAdBlock;
     _userAgent = NdmStorage.userAgentPreset;
+    _tabs = NdmStorage.loadTabs();
     _bookmarks = NdmStorage.loadBookmarks();
     _history = NdmStorage.loadHistory();
-    if (NdmFfi.adBlockRuleCount == 0) {
-      NdmFfi.loadAdBlockRules(kStarterAdBlockRules);
-    }
+    _urlCtrl.text = _activeTab.url;
+    reloadAdBlockEngineFromDisk();
 
     _webCtrl = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
@@ -104,6 +111,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
               _activeTab.url = url;
               _urlCtrl.text = url;
             });
+            NdmStorage.saveTabs(_tabs);
+            _publishLiveLinks();
           },
           onPageFinished: (String url) async {
             if (!mounted) return;
@@ -117,72 +126,166 @@ class _BrowserScreenState extends State<BrowserScreen> {
               }
               _urlCtrl.text = url;
             });
-            _sniffPageMedia();
+            NdmStorage.saveTabs(_tabs);
+            _publishLiveLinks();
+            await _sniffPageMedia();
           },
           onNavigationRequest: (NavigationRequest request) {
             final url = request.url;
             if (_adBlockEnabled && NdmFfi.shouldBlockUrl(url)) {
               return NavigationDecision.prevent;
             }
-            if (_looksLikeDirectMedia(url)) {
+            if (NdmFfi.classifyMediaUrl(url) != null) {
               _recordSniffedUrl(url);
             }
             return NavigationDecision.navigate;
           },
         ),
       );
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (widget.openUrlRequest != null && widget.openUrlRequest!.isNotEmpty) {
+        _navigateTo(widget.openUrlRequest!);
+        widget.onOpenUrlHandled?.call();
+      } else if (_activeTab.url.isNotEmpty) {
+        _webCtrl.loadRequest(Uri.parse(_activeTab.url));
+      }
+      _publishLiveLinks();
+    });
   }
 
-  bool _looksLikeDirectMedia(String url) {
-    final lower = url.toLowerCase().split('?').first;
-    const exts = [
-      '.mp4', '.mkv', '.webm', '.mov', '.m3u8', '.mpd',
-      '.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg',
-      '.zip', '.rar', '.7z', '.apk', '.pdf',
-    ];
-    return exts.any(lower.endsWith);
+  @override
+  void didUpdateWidget(covariant BrowserScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.openUrlRequest != null &&
+        widget.openUrlRequest!.isNotEmpty &&
+        widget.openUrlRequest != oldWidget.openUrlRequest) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _navigateTo(widget.openUrlRequest!);
+        widget.onOpenUrlHandled?.call();
+      });
+    }
   }
 
-  void _recordSniffedUrl(String rawUrl) {
+  void _publishLiveLinks() {
+    final links = <({String label, String url})>[];
+    if (_activeTab.url.isNotEmpty) {
+      links.add((label: 'Active Tab — ${_activeTab.title}', url: _activeTab.url));
+    }
+    for (final m in _grabbedMedia.take(15)) {
+      links.add((label: '${m.format} · ${m.title}', url: m.url));
+    }
+    widget.onLiveLinksChanged?.call(links);
+  }
+
+  Future<void> _recordSniffedUrl(String rawUrl) async {
     final url = rawUrl.trim();
     if (url.isEmpty || !url.startsWith('http')) return;
     if (_grabbedMedia.any((m) => m.url == url)) return;
-    final lower = url.toLowerCase().split('?').first;
-    final isHls = lower.endsWith('.m3u8') || lower.endsWith('.mpd');
-    final isAudio = ['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg'].any(lower.endsWith);
-    final isFile = ['.zip', '.rar', '.7z', '.apk', '.pdf'].any(lower.endsWith);
-    final ext = lower.contains('.') ? lower.split('.').last.toUpperCase() : 'FILE';
-    final namePart = url.split('/').last.split('?').first;
-    final title = namePart.isNotEmpty ? namePart : 'media_${_grabbedMedia.length + 1}';
+
+    final info = NdmFfi.classifyMediaUrl(url);
+    if (info == null) return;
 
     if (!mounted) return;
     setState(() {
       _grabbedMedia.insert(
         0,
         DemoGrabbedMedia(
-          title: title,
-          group: isHls
-              ? 'Streams'
-              : (isAudio ? 'Audio' : (isFile ? 'Files' : 'Video')),
-          format: isHls ? 'HLS' : ext,
-          quality: isHls ? 'Adaptive' : (isAudio ? 'Audio' : 'Direct'),
-          codec: 'Sniffed',
+          title: info.title,
+          group: info.group,
+          format: info.format,
+          quality: info.group == 'Streams'
+              ? 'Master'
+              : (info.group == 'Audio' ? 'Audio' : 'Direct'),
+          codec: info.group == 'Streams' ? 'HLS/DASH' : info.format,
           sizeBytes: 0,
           sizeLabel: 'Detected',
           source: 'SNIFFED',
           url: url,
-          hasVideo: !isAudio && !isFile,
-          hasAudio: !isFile,
-          autoMerge: isHls,
+          hasVideo: info.hasVideo,
+          hasAudio: info.hasAudio,
+          autoMerge: info.autoMerge,
         ),
       );
     });
+    _publishLiveLinks();
+
+    if (info.format == 'HLS' && !_expandedHlsUrls.contains(url)) {
+      _expandedHlsUrls.add(url);
+      await _expandHlsVariants(url, info.title);
+    }
+  }
+
+  Future<void> _expandHlsVariants(String playlistUrl, String baseTitle) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    if (NdmStorage.ignoreSslCertificates) {
+      client.badCertificateCallback = (_, __, ___) => true;
+    }
+    try {
+      final req = await client.getUrl(Uri.parse(playlistUrl));
+      final res = await req.close();
+      if (res.statusCode >= 400) {
+        await res.drain<void>();
+        return;
+      }
+      final body = await utf8.decodeStream(res);
+      final parsed = NdmFfi.parseHlsPlaylist(body, playlistUrl);
+      if (parsed == null || !mounted) return;
+
+      if (parsed.isMaster) {
+        final additions = <DemoGrabbedMedia>[];
+        for (final v in parsed.variants) {
+          if (_grabbedMedia.any((m) => m.url == v.url)) continue;
+          final kbps = (v.bandwidth / 1000).round();
+          additions.add(DemoGrabbedMedia(
+            title: '${baseTitle.replaceAll('.m3u8', '')}_${v.resolution}',
+            group: 'Streams',
+            format: 'HLS',
+            quality: v.resolution,
+            codec: kbps > 0 ? '${v.codecs} · ${kbps}k' : v.codecs,
+            sizeBytes: 0,
+            sizeLabel: 'HLS',
+            source: 'HLS',
+            url: v.url,
+            hasVideo: true,
+            hasAudio: true,
+            autoMerge: true,
+          ));
+        }
+        for (final a in parsed.audioTracks) {
+          if (_grabbedMedia.any((m) => m.url == a.url)) continue;
+          additions.add(DemoGrabbedMedia(
+            title: '${baseTitle.replaceAll('.m3u8', '')}_${a.name}',
+            group: 'Audio',
+            format: 'HLS',
+            quality: a.language,
+            codec: 'Audio Track',
+            sizeBytes: 0,
+            sizeLabel: 'HLS',
+            source: 'HLS',
+            url: a.url,
+            hasVideo: false,
+            hasAudio: true,
+            autoMerge: false,
+          ));
+        }
+        if (additions.isNotEmpty && mounted) {
+          setState(() => _grabbedMedia.insertAll(0, additions));
+          _publishLiveLinks();
+        }
+      }
+    } catch (_) {
+      // Leave base sniffed HLS URL intact
+    } finally {
+      client.close(force: true);
+    }
   }
 
   Future<void> _sniffPageMedia() async {
     const js = r'''
       (function() {
-        var re = /\.(mp4|mkv|webm|mov|m3u8|mpd|mp3|m4a|flac|wav|zip|rar|apk|pdf)(\?|$)/i;
+        var re = /\.(mp4|mkv|webm|mov|avi|flv|m4v|m3u8|mpd|mp3|m4a|aac|flac|wav|ogg|opus|zip|rar|7z|tar|gz|apk|xapk|pdf|epub|iso)(\?|$|#)/i;
         var seen = {};
         function send(u) {
           if (u && /^https?:\/\//i.test(u) && re.test(u) && !seen[u]) {
@@ -196,6 +299,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
         document.querySelectorAll('a[href]').forEach(function(a) {
           send(a.href);
         });
+        if (window.performance && performance.getEntriesByType) {
+          performance.getEntriesByType('resource').forEach(function(r) {
+            send(r.name);
+          });
+        }
       })();
     ''';
     try {
@@ -218,6 +326,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ? 'https://$trimmed'
             : 'https://www.google.com/search?q=${Uri.encodeComponent(trimmed)}');
 
+    final now = DateTime.now();
+    final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+
     setState(() {
       _activeTab.url = target;
       _activeTab.title = Uri.tryParse(target)?.host ?? trimmed;
@@ -226,22 +337,76 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _loadProgress = 0.15;
       _history.insert(
         0,
-        DemoHistoryEntry(title: _activeTab.title, url: target, timeLabel: 'Just now'),
+        DemoHistoryEntry(title: _activeTab.title, url: target, timeLabel: timeStr),
       );
     });
+    NdmStorage.saveTabs(_tabs);
     NdmStorage.saveHistory(_history);
     _webCtrl.loadRequest(Uri.parse(target));
+    _publishLiveLinks();
+  }
+
+  Future<int> _runYtDlpExtraction() async {
+    final pageUrl = _activeTab.url.trim();
+    if (pageUrl.isEmpty || !pageUrl.startsWith('http')) {
+      throw Exception('Open a valid webpage first.');
+    }
+    final ua = _uaStrings[_userAgent] ?? _uaStrings['Android'];
+    final items = await NdmAndroidBridge.extractWithYtDlp(pageUrl, userAgent: ua);
+    int added = 0;
+    if (mounted) {
+      setState(() {
+        for (final m in items) {
+          final url = m['url'] as String? ?? '';
+          if (url.isEmpty || _grabbedMedia.any((e) => e.url == url)) continue;
+          final sz = (m['sizeBytes'] as num?)?.toInt() ?? 0;
+          final szLabel = sz > 0
+              ? (sz >= 1024 * 1024
+                  ? '${(sz / (1024 * 1024)).toStringAsFixed(1)} MB'
+                  : '${(sz / 1024).round()} KB')
+              : 'yt-dlp';
+          _grabbedMedia.insert(
+            0,
+            DemoGrabbedMedia(
+              title: m['title'] as String? ?? 'media',
+              group: m['group'] as String? ?? 'Video',
+              format: m['format'] as String? ?? 'MP4',
+              quality: m['quality'] as String? ?? 'best',
+              codec: m['codec'] as String? ?? '',
+              sizeBytes: sz,
+              sizeLabel: szLabel,
+              source: 'yt-dlp',
+              url: url,
+              hasVideo: m['hasVideo'] as bool? ?? true,
+              hasAudio: m['hasAudio'] as bool? ?? true,
+              autoMerge: m['autoMerge'] as bool? ?? false,
+            ),
+          );
+          added++;
+        }
+      });
+      _publishLiveLinks();
+    }
+    return added;
   }
 
   void _openGrabberSheet() {
-    final displayList = _grabbedMedia.isNotEmpty ? _grabbedMedia : kDemoGrabbedMedia;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _GrabberSheet(
-        mediaList: displayList,
+        mediaList: _grabbedMedia,
+        pageUrl: _activeTab.url,
         onRescan: _sniffPageMedia,
+        onYtDlpExtract: _runYtDlpExtraction,
+        onClear: () {
+          setState(() {
+            _grabbedMedia.clear();
+            _expandedHlsUrls.clear();
+          });
+          _publishLiveLinks();
+        },
         onDownloadOne: widget.onDownloadGrabbed,
         onDownloadBulk: widget.onDownloadBulk,
       ),
@@ -302,6 +467,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             _activeTabIndex = 0;
                             _urlCtrl.clear();
                           });
+                          NdmStorage.saveTabs(_tabs);
                           setSheetState(() {});
                         },
                         child: Text('Close All', style: TextStyle(color: p.textSecondary)),
@@ -319,6 +485,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           _activeTabIndex = _tabs.length - 1;
                           _urlCtrl.clear();
                         });
+                        NdmStorage.saveTabs(_tabs);
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.add_rounded, size: 18),
@@ -349,6 +516,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             _activeTabIndex = i;
                             _urlCtrl.text = t.url;
                           });
+                          if (t.url.isNotEmpty) {
+                            _webCtrl.loadRequest(Uri.parse(t.url));
+                          }
+                          _publishLiveLinks();
                           Navigator.pop(ctx);
                         },
                         child: Container(
@@ -362,7 +533,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           ),
                           child: Column(
                             children: [
-                              // Chrome-style tab card header
                               Padding(
                                 padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
                                 child: Row(
@@ -396,6 +566,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                             }
                                             _urlCtrl.text = _activeTab.url;
                                           });
+                                          NdmStorage.saveTabs(_tabs);
                                           setSheetState(() {});
                                         },
                                         child: Padding(
@@ -407,7 +578,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                   ],
                                 ),
                               ),
-                              // Preview thumbnail body
                               Expanded(
                                 child: Container(
                                   width: double.infinity,
@@ -541,6 +711,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
               const SizedBox(height: 16),
               Row(
                 children: [
+                  if (existing != null) ...[
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () {
+                        setState(() => _bookmarks.remove(existing));
+                        NdmStorage.saveBookmarks(_bookmarks);
+                        Navigator.pop(ctx);
+                      },
+                      child: Text('Delete', style: TextStyle(color: p.statusError)),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
                   Expanded(
                     child: OutlinedButton(
                       style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
@@ -548,7 +730,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       child: const Text('Cancel'),
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: FilledButton(
                       style: FilledButton.styleFrom(shape: const StadiumBorder()),
@@ -564,6 +746,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                               _bookmarks.insert(0, DemoBookmark(title: t, url: u));
                             }
                           });
+                          NdmStorage.saveBookmarks(_bookmarks);
                         }
                         Navigator.pop(ctx);
                       },
@@ -631,6 +814,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     _activeTabIndex = _tabs.length - 1;
                     _urlCtrl.text = url;
                   });
+                  NdmStorage.saveTabs(_tabs);
+                  _webCtrl.loadRequest(Uri.parse(url));
                 },
               ),
               ListTile(
@@ -645,9 +830,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       url: url,
                     ));
                   });
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Opened in background tab')),
-                  );
+                  NdmStorage.saveTabs(_tabs);
                 },
               ),
               ListTile(
@@ -655,18 +838,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 title: const Text('Download link'),
                 onTap: () {
                   Navigator.pop(ctx);
+                  final info = NdmFfi.classifyMediaUrl(url);
                   widget.onDownloadGrabbed(DemoGrabbedMedia(
-                    title: (title ?? 'downloaded_file').replaceAll(' ', '_'),
-                    group: 'Files',
-                    format: 'FILE',
-                    quality: 'RAW',
+                    title: info?.title ?? (title ?? 'downloaded_file').replaceAll(' ', '_'),
+                    group: info?.group ?? 'Files',
+                    format: info?.format ?? 'FILE',
+                    quality: 'Direct',
                     codec: 'HTTP',
                     sizeBytes: 0,
                     sizeLabel: '—',
                     source: 'SNIFFED',
                     url: url,
-                    hasVideo: false,
-                    hasAudio: false,
+                    hasVideo: info?.hasVideo ?? false,
+                    hasAudio: info?.hasAudio ?? false,
+                    autoMerge: info?.autoMerge ?? false,
                   ));
                 },
               ),
@@ -686,9 +871,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 title: const Text('Share link'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('Share link (demo UI)')),
-                  );
+                  NdmAndroidBridge.shareText(url);
                 },
               ),
               ListTile(
@@ -702,102 +885,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       DemoBookmark(title: title ?? (Uri.tryParse(url)?.host ?? url), url: url),
                     );
                   });
+                  NdmStorage.saveBookmarks(_bookmarks);
                 },
               ),
             ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _openPopupRequestSheet(String popupUrl) {
-    bool openInBg = true;
-    bool closeCurrent = false;
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final p = ctx.neo;
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) => Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(NeoRadii.bottomSheetTop),
-              ),
-              border: Border.all(color: p.cardBorder),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Popup Window Request',
-                    style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 6),
-                Text(popupUrl,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(color: p.textSecondary, fontSize: 12)),
-                const SizedBox(height: 12),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Open in background tab'),
-                  value: openInBg,
-                  onChanged: (v) => setSheetState(() => openInBg = v),
-                ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Close current tab'),
-                  value: closeCurrent,
-                  onChanged: (v) => setSheetState(() => closeCurrent = v),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    TextButton(
-                      onPressed: () {
-                        Navigator.pop(ctx);
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Popup preview (demo UI)')),
-                        );
-                      },
-                      child: const Text('Preview'),
-                    ),
-                    const Spacer(),
-                    OutlinedButton(
-                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('No'),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                      onPressed: () {
-                        setState(() {
-                          if (closeCurrent && _tabs.length > 1) {
-                            _tabs.removeAt(_activeTabIndex);
-                            _activeTabIndex = (_activeTabIndex - 1).clamp(0, _tabs.length - 1);
-                          }
-                          _tabs.add(DemoBrowserTab(
-                            id: DateTime.now().millisecondsSinceEpoch,
-                            title: Uri.tryParse(popupUrl)?.host ?? popupUrl,
-                            url: popupUrl,
-                          ));
-                          if (!openInBg) {
-                            _activeTabIndex = _tabs.length - 1;
-                            _urlCtrl.text = popupUrl;
-                          }
-                        });
-                        Navigator.pop(ctx);
-                      },
-                      child: const Text('Yes'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
           ),
         );
       },
@@ -858,6 +949,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                   if (idx >= 0 && idx < _history.length) _history.removeAt(idx);
                                 }
                               });
+                              NdmStorage.saveHistory(_history);
                               setSheetState(() => selectedIndices.clear());
                             },
                             icon: Icon(Icons.delete_outline_rounded, color: p.statusError),
@@ -866,6 +958,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           TextButton(
                             onPressed: () {
                               setState(() => _history.clear());
+                              NdmStorage.saveHistory(_history);
                               setSheetState(() {});
                             },
                             child: const Text('Clear All'),
@@ -993,9 +1086,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     setState(() => _userAgent = preset.name);
                     NdmStorage.setUserAgentPreset(preset.name);
                     _webCtrl.setUserAgent(_uaStrings[preset.name] ?? _uaStrings['Android']);
-                    if (_activeTab.url.isNotEmpty) {
-                      _webCtrl.reload();
-                    }
+                    if (_activeTab.url.isNotEmpty) _webCtrl.reload();
                     Navigator.pop(ctx);
                   },
                 );
@@ -1033,6 +1124,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   _openEditBookmarkSheet();
                 },
               ),
+              if (_activeTab.url.isNotEmpty)
+                ListTile(
+                  leading: Icon(Icons.share_outlined, color: p.textPrimary),
+                  title: const Text('Share current page'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    NdmAndroidBridge.shareText(_activeTab.url);
+                  },
+                ),
               ListTile(
                 leading: Icon(Icons.history_rounded, color: p.textPrimary),
                 title: const Text('History'),
@@ -1056,6 +1156,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 value: _adBlockEnabled,
                 onChanged: (v) {
                   setState(() => _adBlockEnabled = v);
+                  NdmStorage.setBrowserAdBlock(v);
                   Navigator.pop(ctx);
                 },
               ),
@@ -1065,18 +1166,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onOpenAdBlock();
-                },
-              ),
-              ListTile(
-                leading: Icon(Icons.open_in_new_rounded, color: p.textSecondary),
-                title: const Text('Popup Window Settings'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openPopupRequestSheet(
-                    _activeTab.url.isNotEmpty
-                        ? _activeTab.url
-                        : 'https://popup.example.com',
-                  );
                 },
               ),
             ],
@@ -1094,13 +1183,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
     return SafeArea(
       child: Column(
         children: [
-          if (_isLoading)
-            LinearProgressIndicator(
-              value: _loadProgress,
-              minHeight: 2,
-              backgroundColor: Colors.transparent,
-              color: p.accent,
-            ),
           Expanded(
             child: onHome ? _buildCustomBrowserHome(p) : _buildWebPreview(p),
           ),
@@ -1305,6 +1387,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  // Bottom frosted pill chrome: Home | Tabs | Grabber | Menu (NO Back button!)
   Widget _buildBottomChrome(NeoPalette p) {
     final radius = BorderRadius.circular(NeoRadii.pill);
     return Padding(
@@ -1312,7 +1395,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // 48dp Pill Address Bar
           ClipRRect(
             borderRadius: radius,
             child: BackdropFilter(
@@ -1351,7 +1433,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                         if (_activeTab.url.isEmpty) {
                           _navigateTo(_urlCtrl.text);
                         } else {
-                          _navigateTo(_activeTab.url);
+                          _webCtrl.reload();
                         }
                       },
                       icon: Icon(Icons.refresh_rounded, color: p.textSecondary, size: 19),
@@ -1362,7 +1444,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          // Frosted Pill Toolbar: Home, Tabs, Grabber, Back, Menu
           ClipRRect(
             borderRadius: radius,
             child: BackdropFilter(
@@ -1390,6 +1471,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             _activeTab.title = 'NDM Browser Home';
                             _urlCtrl.clear();
                           });
+                          NdmStorage.saveTabs(_tabs);
                         }
                       },
                       icon: Icon(Icons.home_outlined, color: p.textPrimary),
@@ -1419,6 +1501,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       onPressed: _openGrabberSheet,
                       icon: Badge(
                         label: Text('${_grabbedMedia.length}'),
+                        isLabelVisible: _grabbedMedia.isNotEmpty,
                         backgroundColor: p.accent,
                         child: Icon(Icons.video_collection_outlined, color: p.accentBright),
                       ),
@@ -1442,13 +1525,19 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
 class _GrabberSheet extends StatefulWidget {
   final List<DemoGrabbedMedia> mediaList;
+  final String pageUrl;
   final Future<void> Function() onRescan;
+  final Future<int> Function() onYtDlpExtract;
+  final VoidCallback onClear;
   final void Function(DemoGrabbedMedia media) onDownloadOne;
   final void Function(List<DemoGrabbedMedia> list) onDownloadBulk;
 
   const _GrabberSheet({
     required this.mediaList,
+    required this.pageUrl,
     required this.onRescan,
+    required this.onYtDlpExtract,
+    required this.onClear,
     required this.onDownloadOne,
     required this.onDownloadBulk,
   });
@@ -1460,7 +1549,9 @@ class _GrabberSheet extends StatefulWidget {
 class _GrabberSheetState extends State<_GrabberSheet> {
   String _filter = 'All';
   bool _hideVideoOnly = false;
-  String _ytState = 'idle'; // idle / starting / extracting / done
+  bool _scanning = false;
+  bool _ytRunning = false;
+  String _ytStatus = '';
   bool _bulkMode = false;
   final Set<String> _selectedUrls = {};
 
@@ -1472,17 +1563,44 @@ class _GrabberSheetState extends State<_GrabberSheet> {
     }).toList();
   }
 
-  void _triggerYtDlp() {
-    setState(() => _ytState = 'starting');
-    widget.onRescan();
-    Timer(const Duration(milliseconds: 600), () {
-      if (!mounted) return;
-      setState(() => _ytState = 'extracting');
+  Future<void> _rescan() async {
+    setState(() => _scanning = true);
+    await widget.onRescan();
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    if (mounted) setState(() => _scanning = false);
+  }
+
+  Future<void> _extractYtDlp() async {
+    if (_ytRunning) {
+      await NdmAndroidBridge.cancelYtDlp();
+      if (mounted) {
+        setState(() {
+          _ytRunning = false;
+          _ytStatus = 'Cancelled';
+        });
+      }
+      return;
+    }
+    setState(() {
+      _ytRunning = true;
+      _ytStatus = 'Extracting formats with yt-dlp…';
     });
-    Timer(const Duration(milliseconds: 1400), () {
-      if (!mounted) return;
-      setState(() => _ytState = 'done');
-    });
+    try {
+      final count = await widget.onYtDlpExtract();
+      if (mounted) {
+        setState(() {
+          _ytRunning = false;
+          _ytStatus = 'yt-dlp found $count new format(s)';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _ytRunning = false;
+          _ytStatus = 'yt-dlp error: $e';
+        });
+      }
+    }
   }
 
   @override
@@ -1511,19 +1629,33 @@ class _GrabberSheetState extends State<_GrabberSheet> {
               const SizedBox(width: 8),
               NeoBadge(label: '${items.length} FOUND', color: p.statusCompleted),
               const Spacer(),
+              if (widget.mediaList.isNotEmpty)
+                IconButton(
+                  tooltip: 'Clear',
+                  constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                  onPressed: () {
+                    widget.onClear();
+                    setState(() => _selectedUrls.clear());
+                  },
+                  icon: Icon(Icons.delete_sweep_outlined, color: p.textSecondary),
+                ),
               IconButton(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                onPressed: _triggerYtDlp,
-                icon: Icon(Icons.refresh_rounded, color: p.textSecondary),
+                tooltip: 'Rescan page',
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                onPressed: _scanning ? null : _rescan,
+                icon: _scanning
+                    ? const SizedBox(
+                        width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(Icons.refresh_rounded, color: p.textSecondary),
               ),
               IconButton(
-                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 onPressed: () => Navigator.pop(context),
                 icon: Icon(Icons.close_rounded, color: p.textSecondary),
               ),
             ],
           ),
-          // Filter chips (no Sort)
+          // Filter chips (NO Sort)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -1547,180 +1679,207 @@ class _GrabberSheetState extends State<_GrabberSheet> {
             ),
           ),
           const SizedBox(height: 10),
-          // yt-dlp extraction status card
           NeoCard(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
             borderRadius: 18,
             child: Row(
               children: [
-                Icon(Icons.bolt_rounded, color: p.accentBright, size: 20),
+                Icon(Icons.bolt_rounded, color: p.statusAudio, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    switch (_ytState) {
-                      'starting' => 'Starting yt-dlp…',
-                      'extracting' => 'Extracting formats…',
-                      'done' => 'Found ${widget.mediaList.length} formats',
-                      _ => 'Extract with yt-dlp (demo)',
-                    },
+                    _ytStatus.isNotEmpty
+                        ? _ytStatus
+                        : (_scanning
+                            ? 'Scanning DOM & HLS playlists…'
+                            : 'Extract with yt-dlp or scan page'),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                        color: p.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                        color: p.textPrimary, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
                 ),
                 TextButton(
-                  onPressed: _ytState == 'starting' || _ytState == 'extracting'
-                      ? () => setState(() => _ytState = 'idle')
-                      : _triggerYtDlp,
-                  child: Text(_ytState == 'starting' || _ytState == 'extracting'
-                      ? 'Cancel'
-                      : 'Extract'),
+                  onPressed: _scanning ? null : _rescan,
+                  child: const Text('Scan'),
+                ),
+                FilledButton.tonal(
+                  style: FilledButton.styleFrom(
+                    shape: const StadiumBorder(),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                  ),
+                  onPressed: widget.pageUrl.isEmpty ? null : _extractYtDlp,
+                  child: Text(_ytRunning ? 'Cancel' : 'yt-dlp'),
                 ),
               ],
             ),
           ),
           const SizedBox(height: 10),
-          Flexible(
-            child: ListView.separated(
-              shrinkWrap: true,
-              itemCount: items.length,
-              separatorBuilder: (_, __) => const SizedBox(height: 8),
-              itemBuilder: (ctx, i) {
-                final m = items[i];
-                final checked = _selectedUrls.contains(m.url);
-                return NeoCard(
-                  borderRadius: 22,
-                  padding: const EdgeInsets.all(12),
-                  onTap: _bulkMode
-                      ? () {
-                          setState(() {
-                            if (checked) {
-                              _selectedUrls.remove(m.url);
-                            } else {
-                              _selectedUrls.add(m.url);
-                            }
-                          });
-                        }
-                      : null,
-                  child: Row(
-                    children: [
-                      if (_bulkMode)
-                        Checkbox(
-                          value: checked,
-                          onChanged: (v) {
+          if (items.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 32, horizontal: 16),
+              child: Column(
+                children: [
+                  Icon(Icons.video_library_outlined, size: 40, color: p.textSecondary),
+                  const SizedBox(height: 10),
+                  Text(
+                    'No media detected on this page yet.',
+                    style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Play a video or open a direct file/HLS page, then tap Scan.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                  ),
+                ],
+              ),
+            )
+          else
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (ctx, i) {
+                  final m = items[i];
+                  final checked = _selectedUrls.contains(m.url);
+                  return NeoCard(
+                    borderRadius: 22,
+                    padding: const EdgeInsets.all(12),
+                    onTap: _bulkMode
+                        ? () {
                             setState(() {
-                              if (v == true) {
-                                _selectedUrls.add(m.url);
-                              } else {
+                              if (checked) {
                                 _selectedUrls.remove(m.url);
+                              } else {
+                                _selectedUrls.add(m.url);
                               }
                             });
-                          },
+                          }
+                        : null,
+                    child: Row(
+                      children: [
+                        if (_bulkMode)
+                          Checkbox(
+                            value: checked,
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedUrls.add(m.url);
+                                } else {
+                                  _selectedUrls.remove(m.url);
+                                }
+                              });
+                            },
+                          ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: p.accentSoft,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(m.format,
+                              style: TextStyle(
+                                  color: p.accentBright,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800)),
                         ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: p.accentSoft,
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(m.format,
-                            style: TextStyle(
-                                color: p.accentBright,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w800)),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(m.title,
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(m.title,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13)),
+                              const SizedBox(height: 3),
+                              Text(
+                                '${m.quality} • ${m.codec} • ${m.sizeLabel}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    color: p.textPrimary,
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13)),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${m.quality} • ${m.codec} • ${m.sizeLabel}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: p.textSecondary, fontSize: 11),
-                            ),
-                            const SizedBox(height: 4),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              children: [
-                                NeoBadge(
-                                  label: m.streamBadge,
-                                  color: m.autoMerge
-                                      ? p.statusMerging
-                                      : (!m.hasAudio && m.hasVideo
-                                          ? p.statusError
-                                          : p.accentBright),
-                                ),
-                                NeoBadge(
-                                  label: m.source,
-                                  color: m.source == 'yt-dlp' ? p.statusAudio : p.statusCompleted,
-                                ),
-                              ],
-                            ),
-                          ],
+                                style: TextStyle(color: p.textSecondary, fontSize: 11),
+                              ),
+                              const SizedBox(height: 4),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 4,
+                                children: [
+                                  NeoBadge(
+                                    label: m.streamBadge,
+                                    color: m.autoMerge
+                                        ? p.statusMerging
+                                        : (!m.hasAudio && m.hasVideo
+                                            ? p.statusError
+                                            : p.accentBright),
+                                  ),
+                                  NeoBadge(
+                                    label: m.source,
+                                    color: m.source == 'HLS' ? p.statusAudio : p.statusCompleted,
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      if (!_bulkMode)
-                        FilledButton.tonal(
-                          style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                          onPressed: () {
-                            widget.onDownloadOne(m);
-                            Navigator.pop(context);
-                          },
-                          child: const Text('Get'),
-                        ),
-                    ],
-                  ),
-                );
-              },
+                        if (!_bulkMode)
+                          FilledButton.tonal(
+                            style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                            onPressed: () {
+                              widget.onDownloadOne(m);
+                              Navigator.pop(context);
+                            },
+                            child: const Text('Get'),
+                          ),
+                      ],
+                    ),
+                  );
+                },
+              ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-                  onPressed: () {
-                    setState(() {
-                      _bulkMode = !_bulkMode;
-                      if (_bulkMode && _selectedUrls.isEmpty) {
-                        _selectedUrls.addAll(items.map((e) => e.url));
+          if (items.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                    onPressed: () {
+                      setState(() {
+                        _bulkMode = !_bulkMode;
+                        if (_bulkMode && _selectedUrls.isEmpty) {
+                          _selectedUrls.addAll(items.map((e) => e.url));
+                        }
+                      });
+                    },
+                    child: Text(_bulkMode ? 'Cancel Bulk' : 'Select Multiple'),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                    onPressed: () {
+                      final chosen = _bulkMode
+                          ? items.where((m) => _selectedUrls.contains(m.url)).toList()
+                          : items;
+                      if (chosen.isNotEmpty) {
+                        widget.onDownloadBulk(chosen);
                       }
-                    });
-                  },
-                  child: Text(_bulkMode ? 'Cancel Bulk' : 'Select Multiple'),
+                      Navigator.pop(context);
+                    },
+                    child: Text(_bulkMode
+                        ? 'Download (${_selectedUrls.length})'
+                        : 'Download All'),
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                  onPressed: () {
-                    final chosen = _bulkMode
-                        ? items.where((m) => _selectedUrls.contains(m.url)).toList()
-                        : items;
-                    if (chosen.isNotEmpty) {
-                      widget.onDownloadBulk(chosen);
-                    }
-                    Navigator.pop(context);
-                  },
-                  child: Text(_bulkMode
-                      ? 'Download (${_selectedUrls.length})'
-                      : 'Download All'),
-                ),
-              ),
-            ],
-          ),
+              ],
+            ),
+          ],
         ],
       ),
     );

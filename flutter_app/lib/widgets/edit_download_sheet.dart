@@ -7,6 +7,7 @@ import 'neo_card.dart';
 
 class EditDownloadSheet extends StatefulWidget {
   final DemoDownload item;
+  final List<({String label, String url})> browserLinks;
   final void Function({
     required String name,
     required String url,
@@ -14,11 +15,19 @@ class EditDownloadSheet extends StatefulWidget {
     required int threads,
     required int speedLimitKb,
     required String headers,
+    required String userAgent,
+    required String referer,
+    required String username,
+    required String password,
+    required String checksumAlgorithm,
+    required String checksumValue,
+    required bool useFfmpegMp4Conversion,
   }) onSave;
 
   const EditDownloadSheet({
     super.key,
     required this.item,
+    this.browserLinks = const [],
     required this.onSave,
   });
 
@@ -30,19 +39,32 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
   late final TextEditingController _nameCtrl;
   late final TextEditingController _urlCtrl;
   late final TextEditingController _folderCtrl;
-  final _speedCtrl = TextEditingController(text: '0');
-  final _headersCtrl = TextEditingController();
+  late final TextEditingController _speedCtrl;
+  late final TextEditingController _headersCtrl;
   late double _threads;
   late ExtraConfigData _extraConfig;
 
   @override
   void initState() {
     super.initState();
-    _nameCtrl = TextEditingController(text: widget.item.name);
-    _urlCtrl = TextEditingController(text: widget.item.url);
-    _folderCtrl = TextEditingController(text: widget.item.folder);
-    _threads = widget.item.threads.toDouble().clamp(1, 32);
-    _extraConfig = ExtraConfigData(threads: widget.item.threads);
+    final it = widget.item;
+    _nameCtrl = TextEditingController(text: it.name);
+    _urlCtrl = TextEditingController(text: it.url);
+    _folderCtrl = TextEditingController(text: it.folder);
+    _speedCtrl = TextEditingController(text: it.speedLimitKb.toString());
+    _headersCtrl = TextEditingController(text: it.headersRaw);
+    _threads = it.threads.toDouble().clamp(1, 32);
+    _extraConfig = ExtraConfigData(
+      speedLimitKb: it.speedLimitKb,
+      checksumAlgorithm: it.checksumAlgorithm,
+      checksumValue: it.expectedChecksum,
+      threads: it.threads,
+      username: it.username,
+      password: it.password,
+      userAgent: it.userAgent,
+      downloadPage: it.referer,
+      useFfmpegMp4Conversion: it.useFfmpegMp4Conversion,
+    );
   }
 
   @override
@@ -56,20 +78,38 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
   }
 
   Future<void> _showBrowserImportDialog() async {
+    final links = widget.browserLinks;
+    if (links.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No active browser tab or sniffed links yet. Open a page in Browser first.'),
+        ),
+      );
+      return;
+    }
     final chosen = await showDialog<String>(
       context: context,
       builder: (ctx) => SimpleDialog(
         title: const Text('Import Link from Browser'),
-        children: [
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'https://cdn.example.com/fresh_signed_link.mp4'),
-            child: const Text('Active Tab — Fresh signed video URL'),
-          ),
-          SimpleDialogOption(
-            onPressed: () => Navigator.pop(ctx, 'https://stream.example.com/master_v2.m3u8'),
-            child: const Text('Grabber — HLS master playlist'),
-          ),
-        ],
+        children: links
+            .map(
+              (entry) => SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, entry.url),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(entry.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    Text(
+                      entry.url,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: ctx.neo.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+            )
+            .toList(),
       ),
     );
     if (chosen != null && mounted) {
@@ -90,7 +130,7 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
         content: Text(
           [
             if (urlChanged) '• Changing the download URL may reset partial progress if the server file differs.',
-            if (folderChanged) '• Moving the save folder will relocate incomplete .part files.',
+            if (folderChanged) '• Moving the save folder changes where the .part / final file is stored.',
           ].join('\n'),
         ),
         actions: [
@@ -217,7 +257,7 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
               p,
               _headersCtrl,
               'Custom Headers / Cookies',
-              hint: 'Referer: https://example.com\nCookie: session=abc',
+              hint: 'Referer: https://...\nCookie: session=...',
               maxLines: 3,
             ),
             const SizedBox(height: 18),
@@ -248,6 +288,13 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
                         threads: _threads.round(),
                         speedLimitKb: int.tryParse(_speedCtrl.text.trim()) ?? 0,
                         headers: _headersCtrl.text.trim(),
+                        userAgent: _extraConfig.userAgent,
+                        referer: _extraConfig.downloadPage,
+                        username: _extraConfig.username,
+                        password: _extraConfig.password,
+                        checksumAlgorithm: _extraConfig.checksumAlgorithm,
+                        checksumValue: _extraConfig.checksumValue,
+                        useFfmpegMp4Conversion: _extraConfig.useFfmpegMp4Conversion,
                       );
                       Navigator.pop(context);
                     },

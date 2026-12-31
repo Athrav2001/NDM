@@ -45,7 +45,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late double _maxRetries;
   late bool _dynamicPartDownload;
   late bool _adBlockAutoUpdate;
-  ProxyConfigResult _proxyConfig = const ProxyConfigResult(mode: 'Direct');
+  late ProxyConfigResult _proxyConfig;
   late bool _browserAdBlock;
   late String _userAgent;
   late bool _ignoreSsl;
@@ -61,26 +61,30 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     _defaultFolder = NdmStorage.defaultFolder;
-    _useCategoryByDefault = NdmStorage.getBoolSetting('ndm_use_cat', true);
-    _autoStartOnBoot = NdmStorage.getBoolSetting('ndm_autostart', true);
-    _autoShowProgressSheet = NdmStorage.getBoolSetting('ndm_auto_prog', true);
-    _showFinishWindow = NdmStorage.getBoolSetting('ndm_show_finish', true);
-    _speedLimitKb = NdmStorage.getDoubleSetting('ndm_speed_limit', 0);
+    _useCategoryByDefault = NdmStorage.useCategoryByDefault;
+    _autoStartOnBoot = NdmStorage.autoStartOnBoot;
+    _autoShowProgressSheet = NdmStorage.autoShowProgressSheet;
+    _showFinishWindow = NdmStorage.showFinishWindow;
+    _speedLimitKb = NdmStorage.globalSpeedLimitKb.toDouble();
     _defaultThreads = NdmStorage.defaultThreads.toDouble();
-    _maxConcurrent = NdmStorage.getDoubleSetting('ndm_max_conc', 3);
-    _maxRetries = NdmStorage.getDoubleSetting('ndm_max_retries', 5);
-    _dynamicPartDownload = NdmStorage.getBoolSetting('ndm_dyn_parts', true);
-    _adBlockAutoUpdate = NdmStorage.getBoolSetting('ndm_adblock_auto', true);
+    _maxConcurrent = NdmStorage.maxConcurrentDownloads.toDouble();
+    _maxRetries = NdmStorage.maxDownloadRetries.toDouble();
+    _dynamicPartDownload = NdmStorage.dynamicPartSplitting;
+    _adBlockAutoUpdate = NdmStorage.adBlockAutoUpdate;
+    _proxyConfig = NdmStorage.loadProxyConfig();
     _browserAdBlock = NdmStorage.browserAdBlock;
     _userAgent = NdmStorage.userAgentPreset;
-    _ignoreSsl = NdmStorage.getBoolSetting('ndm_ignore_ssl', false);
-    _useServerLastModified = NdmStorage.getBoolSetting('ndm_last_mod', true);
-    _trackDeletedFiles = NdmStorage.getBoolSetting('ndm_track_del', true);
-    _appendPartExtension = NdmStorage.getBoolSetting('ndm_part_ext', true);
-    _deletePartialOnCancel = NdmStorage.getBoolSetting('ndm_del_part', true);
-    _sparseFileAllocation = NdmStorage.getBoolSetting('ndm_sparse', true);
-    _browserIconInLauncher = NdmStorage.getBoolSetting('ndm_browser_icon', true);
+    _ignoreSsl = NdmStorage.ignoreSslCertificates;
+    _useServerLastModified = NdmStorage.useServerLastModified;
+    _trackDeletedFiles = NdmStorage.trackDeletedFiles;
+    _appendPartExtension = NdmStorage.appendPartExtension;
+    _deletePartialOnCancel = NdmStorage.deletePartialOnCancel;
+    _sparseFileAllocation = NdmStorage.sparseFileAllocation;
+    _browserIconInLauncher = NdmStorage.browserIconInLauncher;
     _batteryOptimizationIgnored = NdmStorage.getBoolSetting('ndm_battery_opt', false);
+    NdmAndroidBridge.isBatteryOptimizationIgnored().then((val) {
+      if (mounted) setState(() => _batteryOptimizationIgnored = val);
+    });
   }
 
   @override
@@ -254,7 +258,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Dynamic part splitting'),
                 value: _dynamicPartDownload,
-                onChanged: (v) => setState(() => _dynamicPartDownload = v),
+                onChanged: (v) {
+                  setState(() => _dynamicPartDownload = v);
+                  NdmStorage.setBoolSetting('ndm_dyn_parts', v);
+                },
               ),
             ],
           ),
@@ -306,6 +313,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   final res = await showProxyConfigDialog(context, current: _proxyConfig);
                   if (res != null && mounted) {
                     setState(() => _proxyConfig = res);
+                    NdmStorage.saveProxyConfig(res);
                   }
                 },
               ),
@@ -325,13 +333,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Ignore SSL certificates'),
                 value: _ignoreSsl,
-                onChanged: (v) => setState(() => _ignoreSsl = v),
+                onChanged: (v) {
+                  setState(() => _ignoreSsl = v);
+                  NdmStorage.setBoolSetting('ndm_ignore_ssl', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Use server Last-Modified'),
                 value: _useServerLastModified,
-                onChanged: (v) => setState(() => _useServerLastModified = v),
+                onChanged: (v) {
+                  setState(() => _useServerLastModified = v);
+                  NdmStorage.setBoolSetting('ndm_last_mod', v);
+                },
               ),
             ],
           ),
@@ -348,31 +362,47 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Track deleted files on disk'),
                 value: _trackDeletedFiles,
-                onChanged: (v) => setState(() => _trackDeletedFiles = v),
+                onChanged: (v) {
+                  setState(() => _trackDeletedFiles = v);
+                  NdmStorage.setBoolSetting('ndm_track_del', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Append .part to incomplete files'),
                 value: _appendPartExtension,
-                onChanged: (v) => setState(() => _appendPartExtension = v),
+                onChanged: (v) {
+                  setState(() => _appendPartExtension = v);
+                  NdmStorage.setBoolSetting('ndm_part_ext', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Delete partial file on cancel'),
                 value: _deletePartialOnCancel,
-                onChanged: (v) => setState(() => _deletePartialOnCancel = v),
+                onChanged: (v) {
+                  setState(() => _deletePartialOnCancel = v);
+                  NdmStorage.setBoolSetting('ndm_del_part', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Sparse file allocation'),
                 value: _sparseFileAllocation,
-                onChanged: (v) => setState(() => _sparseFileAllocation = v),
+                onChanged: (v) {
+                  setState(() => _sparseFileAllocation = v);
+                  NdmStorage.setBoolSetting('ndm_sparse', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Browser icon in launcher'),
                 value: _browserIconInLauncher,
-                onChanged: (v) => setState(() => _browserIconInLauncher = v),
+                onChanged: (v) async {
+                  setState(() => _browserIconInLauncher = v);
+                  await NdmStorage.setBoolSetting('ndm_browser_icon', v);
+                  await NdmAndroidBridge.setBrowserLauncherIconEnabled(v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,

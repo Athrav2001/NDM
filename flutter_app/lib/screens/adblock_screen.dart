@@ -1,5 +1,9 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import '../engine/ndm_ffi.dart';
+import '../engine/ndm_storage.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
@@ -22,12 +26,25 @@ const String kStarterAdBlockRules = '''
 ||analytics.google.com^
 ||mixpanel.com^
 ||hotjar.com^
-||facebook.net^
 ||ads.twitter.com^
 ||ads.reddit.com^
-0.0.0.0 ads.example.com
-0.0.0.0 tracker.example.com
+0.0.0.0 ads.pubmatic.com
+0.0.0.0 pixel.advertising.com
 ''';
+
+Future<int> reloadAdBlockEngineFromDisk() async {
+  final lists = NdmStorage.loadAdBlockLists();
+  NdmFfi.clearAdBlockRules();
+  int loaded = NdmFfi.appendAdBlockRules(kStarterAdBlockRules);
+  for (final l in lists) {
+    if (!l.enabled || l.url.isEmpty) continue;
+    final cached = await NdmStorage.loadAdBlockRuleCache(l.url);
+    if (cached != null && cached.isNotEmpty) {
+      loaded = NdmFfi.appendAdBlockRules(cached);
+    }
+  }
+  return loaded;
+}
 
 class AdBlockScreen extends StatefulWidget {
   const AdBlockScreen({super.key});
@@ -37,19 +54,27 @@ class AdBlockScreen extends StatefulWidget {
 }
 
 class _AdBlockScreenState extends State<AdBlockScreen> {
-  final List<DemoAdBlockList> _lists = buildInitialAdBlockLists();
+  late List<DemoAdBlockList> _lists;
   final _testCtrl = TextEditingController();
-  bool _autoUpdate = true;
-  String _lastUpdate = '1h ago';
+  late bool _autoUpdate;
+  bool _updating = false;
+  int _loadedCount = 0;
+  String _lastUpdate = 'Never';
   String? _statusBanner;
   String? _testResult;
 
   @override
   void initState() {
     super.initState();
-    if (NdmFfi.adBlockRuleCount == 0) {
-      NdmFfi.loadAdBlockRules(kStarterAdBlockRules);
-    }
+    _lists = NdmStorage.loadAdBlockLists();
+    _autoUpdate = NdmStorage.adBlockAutoUpdate;
+    _lastUpdate = NdmStorage.getStringSetting('ndm_adblock_last_sync', 'Not synced');
+    _syncEngineCount();
+  }
+
+  Future<void> _syncEngineCount() async {
+    final c = await reloadAdBlockEngineFromDisk();
+    if (mounted) setState(() => _loadedCount = c);
   }
 
   @override
@@ -58,18 +83,82 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
     super.dispose();
   }
 
-  int get _activeRules =>
-      _lists.where((l) => l.enabled).fold(0, (sum, l) => sum + l.rulesCount);
-
   int get _enabledSources => _lists.where((l) => l.enabled).length;
 
-  void _forceUpdateAll() {
-    setState(() {
-      _lastUpdate = 'Just now';
-      for (final l in _lists) {
-        if (l.enabled) l.lastUpdated = 'Just now';
+  Future<String?> _fetchFilterList(String url) async {
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) return null;
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    if (NdmStorage.ignoreSslCertificates) {
+      client.badCertificateCallback = (_, __, ___) => true;
+    }
+    try {
+      final req = await client.getUrl(uri);
+      final res = await req.close();
+      if (res.statusCode >= 400) {
+        await res.drain<void>();
+        return null;
       }
-      _statusBanner = 'Updated $_enabledSources filter source(s) successfully (demo).';
+      return await utf8.decodeStream(res);
+    } catch (_) {
+      return null;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  int _countNetworkRules(String text) {
+    int count = 0;
+    for (final line in text.split('\n')) {
+      final t = line.trim();
+      if (t.isEmpty || t.startsWith('!') || t.startsWith('#') || t.startsWith('[')) continue;
+      if (t.contains('##') || t.contains('#@#')) continue;
+      count++;
+    }
+    return count;
+  }
+
+  Future<void> _forceUpdateSources({DemoAdBlockList? only}) async {
+    if (_updating) return;
+    setState(() {
+      _updating = true;
+      _statusBanner = only == null ? 'Downloading enabled filter lists…' : 'Updating "${only.name}"…';
+    });
+
+    final targets = only != null ? [only] : _lists.where((l) => l.enabled).toList();
+    int success = 0;
+    int failed = 0;
+
+    for (final src in targets) {
+      final text = await _fetchFilterList(src.url);
+      if (text != null && text.isNotEmpty) {
+        await NdmStorage.saveAdBlockRuleCache(src.url, text);
+        src.rulesCount = _countNetworkRules(text);
+        final now = DateTime.now();
+        src.lastUpdated = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+        success++;
+      } else {
+        failed++;
+      }
+    }
+
+    await NdmStorage.saveAdBlockLists(_lists);
+    final total = await reloadAdBlockEngineFromDisk();
+    final nowLabel = success > 0
+        ? '${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}'
+        : _lastUpdate;
+    if (success > 0) {
+      await NdmStorage.setStringSetting('ndm_adblock_last_sync', nowLabel);
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _updating = false;
+      _loadedCount = total;
+      _lastUpdate = nowLabel;
+      _statusBanner = failed == 0
+          ? 'Synced $success source(s) · $total active rules loaded in C++20 engine.'
+          : 'Synced $success source(s), $failed failed · $total rules active.';
     });
   }
 
@@ -92,7 +181,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
               controller: urlCtrl,
               decoration: const InputDecoration(
                 labelText: 'Filter List URL',
-                hintText: 'https://example.com/filters.txt',
+                hintText: 'https://.../filters.txt',
               ),
             ),
           ],
@@ -127,41 +216,54 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
             rulesCount: 0,
             enabled: true,
           ));
-          _statusBanner = 'Added source "$n".';
+          _statusBanner = 'Added source "$n" — tap Force Update to download.';
         }
       });
+      await NdmStorage.saveAdBlockLists(_lists);
+      await _syncEngineCount();
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
+    final formattedCount = _loadedCount >= 1000
+        ? '${(_loadedCount / 1000).toStringAsFixed(1)}k'
+        : '$_loadedCount';
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('AdBlock Filters'),
         actions: [
-          PopupMenuButton<String>(
-            onSelected: (v) {
-              if (v == 'auto') {
-                setState(() {
-                  _autoUpdate = !_autoUpdate;
-                  _statusBanner = 'Auto Update turned ${_autoUpdate ? "ON" : "OFF"}.';
-                });
-              } else if (v == 'force') {
-                _forceUpdateAll();
-              } else if (v == 'add') {
-                _openSourceEditor();
-              }
-            },
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'auto',
-                child: Text('Auto Update: ${_autoUpdate ? "ON" : "OFF"}'),
-              ),
-              const PopupMenuItem(value: 'force', child: Text('Force Update')),
-              const PopupMenuItem(value: 'add', child: Text('Manage Sources (Add)')),
-            ],
-          ),
+          if (_updating)
+            const Padding(
+              padding: EdgeInsets.all(14),
+              child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            )
+          else
+            PopupMenuButton<String>(
+              onSelected: (v) async {
+                if (v == 'auto') {
+                  setState(() {
+                    _autoUpdate = !_autoUpdate;
+                    _statusBanner = 'Auto Update turned ${_autoUpdate ? "ON" : "OFF"}.';
+                  });
+                  await NdmStorage.setBoolSetting('ndm_adblock_auto', _autoUpdate);
+                } else if (v == 'force') {
+                  await _forceUpdateSources();
+                } else if (v == 'add') {
+                  await _openSourceEditor();
+                }
+              },
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'auto',
+                  child: Text('Auto Update: ${_autoUpdate ? "ON" : "OFF"}'),
+                ),
+                const PopupMenuItem(value: 'force', child: Text('Force Update')),
+                const PopupMenuItem(value: 'add', child: Text('Manage Sources (Add)')),
+              ],
+            ),
         ],
       ),
       body: ListView(
@@ -191,14 +293,11 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
             ),
             const SizedBox(height: 12),
           ],
-          // Summary Row: Hosts loaded, Last update, Sources enabled
           Row(
             children: [
-              _summaryCard(p, 'Hosts loaded', '${(_activeRules / 1000).toStringAsFixed(1)}k',
-                  Icons.shield_rounded, p.success),
+              _summaryCard(p, 'Rules loaded', formattedCount, Icons.shield_rounded, p.success),
               const SizedBox(width: 8),
-              _summaryCard(p, 'Last update', _lastUpdate,
-                  Icons.schedule_rounded, p.accentBright),
+              _summaryCard(p, 'Last update', _lastUpdate, Icons.schedule_rounded, p.accentBright),
               const SizedBox(width: 8),
               _summaryCard(p, 'Sources enabled', '$_enabledSources/${_lists.length}',
                   Icons.layers_rounded, p.statusMerging),
@@ -211,9 +310,9 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
               Text('Filter Sources',
                   style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w700)),
               TextButton.icon(
-                onPressed: () => _openSourceEditor(),
-                icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Add Source'),
+                onPressed: _updating ? null : () => _forceUpdateSources(),
+                icon: const Icon(Icons.sync_rounded, size: 18),
+                label: const Text('Update All'),
               ),
             ],
           ),
@@ -239,7 +338,8 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
                               list.url,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: p.textSecondary.withValues(alpha: 0.7), fontSize: 10.5),
+                              style: TextStyle(
+                                  color: p.textSecondary.withValues(alpha: 0.7), fontSize: 10.5),
                             ),
                           ],
                         ],
@@ -247,24 +347,27 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
                     ),
                     Switch(
                       value: list.enabled,
-                      onChanged: (v) => setState(() => list.enabled = v),
+                      onChanged: (v) async {
+                        setState(() => list.enabled = v);
+                        await NdmStorage.saveAdBlockLists(_lists);
+                        await _syncEngineCount();
+                      },
                     ),
                     PopupMenuButton<String>(
                       icon: Icon(Icons.more_vert_rounded, color: p.textSecondary, size: 20),
-                      onSelected: (v) {
+                      onSelected: (v) async {
                         if (v == 'edit') {
-                          _openSourceEditor(existing: list);
+                          await _openSourceEditor(existing: list);
                         } else if (v == 'update') {
-                          setState(() {
-                            list.lastUpdated = 'Just now';
-                            _lastUpdate = 'Just now';
-                            _statusBanner = 'Updated "${list.name}".';
-                          });
+                          await _forceUpdateSources(only: list);
                         } else if (v == 'delete') {
                           setState(() {
                             _lists.remove(list);
                             _statusBanner = 'Removed "${list.name}".';
                           });
+                          await NdmStorage.deleteAdBlockRuleCache(list.url);
+                          await NdmStorage.saveAdBlockLists(_lists);
+                          await _syncEngineCount();
                         }
                       },
                       itemBuilder: (_) => const [
@@ -295,7 +398,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
                   setState(() {
                     _testResult = blocked
                         ? 'BLOCKED by C++20 filter engine'
-                        : 'ALLOWED (not in loaded rules)';
+                        : 'ALLOWED (not matched in loaded rules)';
                   });
                 },
                 child: const Text('Test'),

@@ -29,12 +29,18 @@ enum MediaCategory {
 
 class DemoPart {
   final int index;
+  final int startByte;
+  final int endByte;
+  int downloadedBytes;
   final double progress;
   final bool active;
   final PartDownloadStatus status;
 
-  const DemoPart({
+  DemoPart({
     required this.index,
+    this.startByte = 0,
+    this.endByte = 0,
+    this.downloadedBytes = 0,
     required this.progress,
     required this.active,
     this.status = PartDownloadStatus.idle,
@@ -47,21 +53,46 @@ class DemoPart {
     if (progress > 0) return PartDownloadStatus.paused;
     return PartDownloadStatus.idle;
   }
+
+  Map<String, dynamic> toJson() => {
+        'index': index,
+        'startByte': startByte,
+        'endByte': endByte,
+        'downloadedBytes': downloadedBytes,
+        'progress': progress,
+        'active': active,
+        'status': status.name,
+      };
+
+  factory DemoPart.fromJson(Map<String, dynamic> m) => DemoPart(
+        index: m['index'] as int? ?? 1,
+        startByte: m['startByte'] as int? ?? 0,
+        endByte: m['endByte'] as int? ?? 0,
+        downloadedBytes: m['downloadedBytes'] as int? ?? 0,
+        progress: (m['progress'] as num?)?.toDouble() ?? 0.0,
+        active: m['active'] as bool? ?? false,
+        status: PartDownloadStatus.values.firstWhere(
+          (s) => s.name == (m['status'] as String? ?? 'idle'),
+          orElse: () => PartDownloadStatus.idle,
+        ),
+      );
 }
 
 class DemoDownload {
   final int id;
   String name;
-  final String url;
+  String url;
   final String kind; // HTTP / HLS
   DownloadStatus status;
   MediaCategory category;
+  String categoryLabel;
   final String queueName;
   double progress;
   int sizeBytes;
   String downloadedLabel;
   String totalLabel;
   String speedLabel;
+  int speedBps;
   String etaLabel;
   String resumeSupport; // Yes / No / Preparing
   int threads;
@@ -69,6 +100,19 @@ class DemoDownload {
   String? errorDetails;
   List<DemoPart> parts;
   String folder;
+  int speedLimitKb;
+  String headersRaw;
+  String userAgent;
+  String referer;
+  String username;
+  String password;
+  String checksumAlgorithm; // MD5 / SHA-1 / SHA-256 / SHA-512
+  String expectedChecksum;
+  String calculatedChecksum;
+  String onCompletion; // Do Nothing / Open File / Open Folder
+  int duplicateStrategy; // 0=AddNumbered, 1=Override, 2=Abort
+  bool useFfmpegMp4Conversion;
+  bool isMissingOnDisk;
 
   DemoDownload({
     required this.id,
@@ -77,19 +121,34 @@ class DemoDownload {
     required this.kind,
     required this.status,
     required this.category,
-    required this.queueName,
+    this.categoryLabel = 'General',
+    this.queueName = 'Default',
     required this.progress,
     required this.sizeBytes,
     required this.downloadedLabel,
     required this.totalLabel,
     required this.speedLabel,
+    this.speedBps = 0,
     required this.etaLabel,
-    this.resumeSupport = 'Yes',
+    this.resumeSupport = 'Preparing',
     required this.threads,
     DateTime? addedAt,
     this.errorDetails,
     required this.parts,
     this.folder = '/storage/emulated/0/Download/NDM',
+    this.speedLimitKb = 0,
+    this.headersRaw = '',
+    this.userAgent = '',
+    this.referer = '',
+    this.username = '',
+    this.password = '',
+    this.checksumAlgorithm = 'SHA-256',
+    this.expectedChecksum = '',
+    this.calculatedChecksum = '',
+    this.onCompletion = 'Do Nothing',
+    this.duplicateStrategy = 0,
+    this.useFfmpegMp4Conversion = true,
+    this.isMissingOnDisk = false,
   }) : addedAt = addedAt ?? DateTime.now();
 
   bool get isActiveStage =>
@@ -98,6 +157,14 @@ class DemoDownload {
       status == DownloadStatus.merging ||
       status == DownloadStatus.retrying ||
       status == DownloadStatus.paused;
+
+  bool get isRunning =>
+      status == DownloadStatus.downloading ||
+      status == DownloadStatus.audio ||
+      status == DownloadStatus.merging ||
+      status == DownloadStatus.retrying;
+
+  String get fullPath => '$folder/$name';
 
   String get stageBadge {
     switch (status) {
@@ -136,7 +203,7 @@ class DemoDownload {
       case DownloadStatus.failed:
         return 'Failed';
       case DownloadStatus.queued:
-        return 'Queued';
+        return 'Pending';
     }
   }
 }
@@ -149,7 +216,7 @@ class DemoGrabbedMedia {
   final String codec;
   final int sizeBytes;
   final String sizeLabel;
-  final String source; // SNIFFED / yt-dlp
+  final String source; // SNIFFED / HLS
   final String url;
   final bool hasVideo;
   final bool hasAudio;
@@ -207,20 +274,6 @@ class DemoBrowserTab {
   DemoBrowserTab({required this.id, required this.title, required this.url});
 }
 
-class DemoQueue {
-  final String name;
-  final int maxConcurrent;
-  bool running;
-  final int itemCount;
-
-  DemoQueue({
-    required this.name,
-    required this.maxConcurrent,
-    required this.running,
-    required this.itemCount,
-  });
-}
-
 class DemoAdBlockList {
   String name;
   String description;
@@ -233,296 +286,59 @@ class DemoAdBlockList {
     required this.name,
     required this.description,
     this.url = '',
-    this.lastUpdated = '2h ago',
+    this.lastUpdated = 'Never',
     required this.rulesCount,
     required this.enabled,
   });
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'description': description,
+        'url': url,
+        'lastUpdated': lastUpdated,
+        'rulesCount': rulesCount,
+        'enabled': enabled,
+      };
+
+  factory DemoAdBlockList.fromJson(Map<String, dynamic> m) => DemoAdBlockList(
+        name: m['name'] as String? ?? 'Filter List',
+        description: m['description'] as String? ?? '',
+        url: m['url'] as String? ?? '',
+        lastUpdated: m['lastUpdated'] as String? ?? 'Never',
+        rulesCount: m['rulesCount'] as int? ?? 0,
+        enabled: m['enabled'] as bool? ?? true,
+      );
 }
 
-List<DemoDownload> buildInitialDemoDownloads() => [
-      DemoDownload(
-        id: 1,
-        name: 'Cyberpunk_2077_Trailer_4K.mp4',
-        url: 'https://cdn.example.com/trailers/cyberpunk_4k.mp4',
-        kind: 'HTTP',
-        status: DownloadStatus.downloading,
-        category: MediaCategory.videos,
-        queueName: 'Default',
-        progress: 0.68,
-        sizeBytes: 2147483648,
-        downloadedLabel: '1.36 GB',
-        totalLabel: '2.00 GB',
-        speedLabel: '14.8 MB/s',
-        etaLabel: '43s',
-        resumeSupport: 'Yes',
-        threads: 8,
-        parts: const [
-          DemoPart(index: 1, progress: 1.0, active: false),
-          DemoPart(index: 2, progress: 0.84, active: true),
-          DemoPart(index: 3, progress: 0.72, active: true),
-          DemoPart(index: 4, progress: 0.61, active: true),
-          DemoPart(index: 5, progress: 0.59, active: true),
-          DemoPart(index: 6, progress: 0.77, active: true),
-          DemoPart(index: 7, progress: 0.52, active: true),
-          DemoPart(index: 8, progress: 0.39, active: true),
-        ],
-      ),
-      DemoDownload(
-        id: 2,
-        name: 'Flutter_Conf_Keynote_1080p.mp4',
-        url: 'https://stream.example.com/live/keynote/master.m3u8',
-        kind: 'HLS',
-        status: DownloadStatus.merging,
-        category: MediaCategory.videos,
-        queueName: 'Videos',
-        progress: 0.91,
-        sizeBytes: 796917760,
-        downloadedLabel: '692 MB',
-        totalLabel: '760 MB',
-        speedLabel: 'Merging…',
-        etaLabel: '12s',
-        resumeSupport: 'Yes',
-        threads: 6,
-        parts: const [
-          DemoPart(index: 1, progress: 1.0, active: false),
-          DemoPart(index: 2, progress: 1.0, active: false),
-          DemoPart(index: 3, progress: 1.0, active: false),
-          DemoPart(index: 4, progress: 0.92, active: true),
-          DemoPart(index: 5, progress: 0.85, active: true),
-          DemoPart(index: 6, progress: 0.70, active: true),
-        ],
-      ),
-      DemoDownload(
-        id: 3,
-        name: 'Podcast_Episode_42_Master.m4a',
-        url: 'https://audio.example.com/ep42/stream.m3u8',
-        kind: 'HLS',
-        status: DownloadStatus.audio,
-        category: MediaCategory.music,
-        queueName: 'Default',
-        progress: 0.44,
-        sizeBytes: 120586240,
-        downloadedLabel: '50.6 MB',
-        totalLabel: '115 MB',
-        speedLabel: '3.2 MB/s',
-        etaLabel: '20s',
-        resumeSupport: 'Preparing',
-        threads: 4,
-        parts: const [
-          DemoPart(index: 1, progress: 0.82, active: true),
-          DemoPart(index: 2, progress: 0.54, active: true),
-          DemoPart(index: 3, progress: 0.28, active: true),
-          DemoPart(index: 4, progress: 0.12, active: true),
-        ],
-      ),
-      DemoDownload(
-        id: 4,
-        name: 'LoFi_Night_Coding_Mix.mp3',
-        url: 'https://audio.example.com/mixes/lofi_night.mp3',
-        kind: 'HTTP',
-        status: DownloadStatus.completed,
-        category: MediaCategory.music,
-        queueName: 'Default',
-        progress: 1.0,
-        sizeBytes: 88290099,
-        downloadedLabel: '84.2 MB',
-        totalLabel: '84.2 MB',
-        speedLabel: 'Done',
-        etaLabel: '—',
-        resumeSupport: 'Yes',
-        threads: 4,
-        parts: const [
-          DemoPart(index: 1, progress: 1.0, active: false),
-          DemoPart(index: 2, progress: 1.0, active: false),
-          DemoPart(index: 3, progress: 1.0, active: false),
-          DemoPart(index: 4, progress: 1.0, active: false),
-        ],
-      ),
-      DemoDownload(
-        id: 5,
-        name: 'Android_NDK_r27_Samples.zip',
-        url: 'https://dl.example.com/ndk/samples_r27.zip',
-        kind: 'HTTP',
-        status: DownloadStatus.paused,
-        category: MediaCategory.archives,
-        queueName: 'Default',
-        progress: 0.31,
-        sizeBytes: 524288000,
-        downloadedLabel: '155 MB',
-        totalLabel: '500 MB',
-        speedLabel: 'Paused',
-        etaLabel: '—',
-        resumeSupport: 'Yes',
-        threads: 4,
-        parts: const [
-          DemoPart(index: 1, progress: 0.60, active: false),
-          DemoPart(index: 2, progress: 0.34, active: false),
-          DemoPart(index: 3, progress: 0.18, active: false),
-          DemoPart(index: 4, progress: 0.12, active: false),
-        ],
-      ),
-      DemoDownload(
-        id: 6,
-        name: 'NDM_Release_v2.0.0_arm64.apk',
-        url: 'https://github.com/Athrav2001/Neo-downloader-2/releases/download/v2.0.0/ndm.apk',
-        kind: 'HTTP',
-        status: DownloadStatus.failed,
-        category: MediaCategory.programs,
-        queueName: 'Default',
-        progress: 0.19,
-        sizeBytes: 58720256,
-        downloadedLabel: '10.6 MB',
-        totalLabel: '56.0 MB',
-        speedLabel: 'Timeout',
-        etaLabel: 'Retry',
-        resumeSupport: 'No',
-        threads: 4,
-        errorDetails: 'SocketTimeoutException: Read timed out after 30000ms at byte offset 11114905',
-        parts: const [
-          DemoPart(index: 1, progress: 0.42, active: false),
-          DemoPart(index: 2, progress: 0.21, active: false),
-          DemoPart(index: 3, progress: 0.10, active: false),
-          DemoPart(index: 4, progress: 0.03, active: false),
-        ],
-      ),
-    ];
-
-const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
-  DemoGrabbedMedia(
-    title: 'Big_Buck_Bunny_Master',
-    group: 'Streams',
-    format: 'HLS',
-    quality: '1080p',
-    codec: 'H.264 / AAC',
-    sizeBytes: 440401920,
-    sizeLabel: '420 MB',
-    source: 'SNIFFED',
-    url: 'https://stream.example.com/bbb/1080p/master.m3u8',
-    hasVideo: true,
-    hasAudio: true,
-    autoMerge: true,
-  ),
-  DemoGrabbedMedia(
-    title: 'Big_Buck_Bunny_HD',
-    group: 'Video',
-    format: 'MP4',
-    quality: '1080p',
-    codec: 'H.264 / AAC',
-    sizeBytes: 309329920,
-    sizeLabel: '295 MB',
-    source: 'yt-dlp',
-    url: 'https://cdn.example.com/bbb/hd_1080p.mp4',
-    hasVideo: true,
-    hasAudio: true,
-  ),
-  DemoGrabbedMedia(
-    title: 'Big_Buck_Bunny_4K_Silent',
-    group: 'Video',
-    format: 'MP4',
-    quality: '2160p',
-    codec: 'VP9',
-    sizeBytes: 512000000,
-    sizeLabel: '488 MB',
-    source: 'yt-dlp',
-    url: 'https://cdn.example.com/bbb/4k_video_only.mp4',
-    hasVideo: true,
-    hasAudio: false,
-  ),
-  DemoGrabbedMedia(
-    title: 'Big_Buck_Bunny_Balanced',
-    group: 'Video',
-    format: 'MP4',
-    quality: '720p',
-    codec: 'H.264 / AAC',
-    sizeBytes: 155608678,
-    sizeLabel: '148.4 MB',
-    source: 'yt-dlp',
-    url: 'https://cdn.example.com/bbb/720p.mp4',
-    hasVideo: true,
-    hasAudio: true,
-  ),
-  DemoGrabbedMedia(
-    title: 'Soundtrack_High',
-    group: 'Audio',
-    format: 'M4A',
-    quality: '192k',
-    codec: 'AAC-LC',
-    sizeBytes: 24117248,
-    sizeLabel: '23.0 MB',
-    source: 'yt-dlp',
-    url: 'https://cdn.example.com/audio/soundtrack.m4a',
-    hasVideo: false,
-    hasAudio: true,
-  ),
-  DemoGrabbedMedia(
-    title: 'Soundtrack_MP3',
-    group: 'Audio',
-    format: 'MP3',
-    quality: '128k',
-    codec: 'MP3',
-    sizeBytes: 19503513,
-    sizeLabel: '18.6 MB',
-    source: 'SNIFFED',
-    url: 'https://cdn.example.com/audio/soundtrack.mp3',
-    hasVideo: false,
-    hasAudio: true,
-  ),
-  DemoGrabbedMedia(
-    title: 'Project_Assets_Pack',
-    group: 'Files',
-    format: 'ZIP',
-    quality: 'RAW',
-    codec: 'Archive',
-    sizeBytes: 67108864,
-    sizeLabel: '64.0 MB',
-    source: 'SNIFFED',
-    url: 'https://cdn.example.com/files/assets_pack.zip',
-    hasVideo: false,
-    hasAudio: false,
-  ),
-];
-
-List<DemoQueue> buildInitialQueues() => [
-      DemoQueue(name: 'Default', maxConcurrent: 3, running: true, itemCount: 5),
-      DemoQueue(name: 'Videos', maxConcurrent: 2, running: true, itemCount: 1),
-      DemoQueue(name: 'Night Batch', maxConcurrent: 1, running: false, itemCount: 0),
-    ];
-
-List<DemoAdBlockList> buildInitialAdBlockLists() => [
+List<DemoAdBlockList> buildDefaultAdBlockLists() => [
       DemoAdBlockList(
         name: 'uBlock filters',
         description: 'Core web ad, popup & annoyance blocking rules',
         url: 'https://ublockorigin.github.io/uAssets/filters/filters.txt',
-        lastUpdated: '1h ago',
-        rulesCount: 54120,
+        lastUpdated: 'Not synced',
+        rulesCount: 0,
         enabled: true,
       ),
       DemoAdBlockList(
         name: 'AdGuard DNS filter',
         description: 'Domains list blocking ads, trackers & telemetry',
         url: 'https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt',
-        lastUpdated: '1h ago',
-        rulesCount: 128400,
+        lastUpdated: 'Not synced',
+        rulesCount: 0,
         enabled: true,
       ),
       DemoAdBlockList(
         name: 'EasyPrivacy Trackers',
         description: 'Blocks analytics & fingerprinting scripts',
         url: 'https://easylist.to/easylist/easyprivacy.txt',
-        lastUpdated: 'Never',
-        rulesCount: 31520,
+        lastUpdated: 'Not synced',
+        rulesCount: 0,
         enabled: false,
       ),
     ];
 
-List<DemoBookmark> buildInitialBookmarks() => [
-      DemoBookmark(title: 'GitHub', url: 'https://github.com/Athrav2001/Neo-downloader-2'),
-      DemoBookmark(title: 'YouTube', url: 'https://youtube.com'),
+List<DemoBookmark> buildDefaultBookmarks() => [
+      DemoBookmark(title: 'GitHub', url: 'https://github.com'),
       DemoBookmark(title: 'Internet Archive', url: 'https://archive.org'),
-    ];
-
-List<DemoHistoryEntry> buildInitialHistory() => const [
-      DemoHistoryEntry(title: 'Neo Downloader 2 — GitHub', url: 'https://github.com/Athrav2001/Neo-downloader-2', timeLabel: '2m ago'),
-      DemoHistoryEntry(title: 'Big Buck Bunny 4K', url: 'https://archive.org/details/BigBuckBunny', timeLabel: '18m ago'),
-      DemoHistoryEntry(title: 'Flutter Docs', url: 'https://docs.flutter.dev', timeLabel: '1h ago'),
+      DemoBookmark(title: 'Wikipedia', url: 'https://wikipedia.org'),
     ];

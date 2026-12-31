@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(ndm_engine SHARED
     src/crypto_hash.cpp
+    src/hls_parser.cpp
     src/ndm_engine.cpp
 )
 

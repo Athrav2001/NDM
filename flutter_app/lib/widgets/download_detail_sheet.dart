@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../engine/ndm_android_bridge.dart';
+import '../engine/ndm_ffi.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import 'active_now_carousel.dart';
@@ -8,6 +10,7 @@ class DownloadDetailSheet extends StatefulWidget {
   final VoidCallback onTogglePause;
   final VoidCallback onRemove;
   final VoidCallback onRename;
+  final VoidCallback? onChanged;
 
   const DownloadDetailSheet({
     super.key,
@@ -15,6 +18,7 @@ class DownloadDetailSheet extends StatefulWidget {
     required this.onTogglePause,
     required this.onRemove,
     required this.onRename,
+    this.onChanged,
   });
 
   @override
@@ -24,10 +28,20 @@ class DownloadDetailSheet extends StatefulWidget {
 class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
   int _tab = 0; // 0: Info, 1: Speed/Parts, 2: On Completion
   bool _expanded = false;
-  bool _speedLimitEnabled = false;
-  String _onCompletion = 'Do Nothing';
-  final _checksumCtrl = TextEditingController();
+  late bool _speedLimitEnabled;
+  late double _speedLimitKb;
+  late String _onCompletion;
+  late final TextEditingController _checksumCtrl;
   String? _checksumResult;
+
+  @override
+  void initState() {
+    super.initState();
+    _speedLimitEnabled = widget.item.speedLimitKb > 0;
+    _speedLimitKb = (widget.item.speedLimitKb > 0 ? widget.item.speedLimitKb : 512).toDouble();
+    _onCompletion = widget.item.onCompletion;
+    _checksumCtrl = TextEditingController(text: widget.item.expectedChecksum);
+  }
 
   @override
   void dispose() {
@@ -73,16 +87,21 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
                 width: 64,
                 height: 64,
                 decoration: BoxDecoration(
-                  color: p.statusCompleted.withValues(alpha: 0.16),
+                  color: (item.isMissingOnDisk ? p.statusError : p.statusCompleted)
+                      .withValues(alpha: 0.16),
                   shape: BoxShape.circle,
                 ),
-                child: Icon(Icons.check_rounded, color: p.statusCompleted, size: 34),
+                child: Icon(
+                  item.isMissingOnDisk ? Icons.error_outline_rounded : Icons.check_rounded,
+                  color: item.isMissingOnDisk ? p.statusError : p.statusCompleted,
+                  size: 34,
+                ),
               ),
               const SizedBox(height: 14),
               Text(
-                'Download Complete',
+                item.isMissingOnDisk ? 'File Missing on Disk' : 'Download Complete',
                 style: TextStyle(
-                  color: p.statusCompleted,
+                  color: item.isMissingOnDisk ? p.statusError : p.statusCompleted,
                   fontSize: 18,
                   fontWeight: FontWeight.w800,
                 ),
@@ -112,7 +131,17 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
                 height: 48,
                 child: FilledButton.icon(
                   style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                  onPressed: () => Navigator.pop(context),
+                  onPressed: () async {
+                    final ok = await NdmAndroidBridge.openFile(item.fullPath);
+                    if (!context.mounted) return;
+                    if (!ok) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('File not found or no app to open it.')),
+                      );
+                    } else {
+                      Navigator.pop(context);
+                    }
+                  },
                   icon: const Icon(Icons.open_in_new_rounded),
                   label: const Text('Open'),
                 ),
@@ -389,7 +418,9 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
     return Column(
       children: [
         _infoRow(p, 'Name', item.name),
-        _infoRow(p, 'Status', item.statusLabel),
+        _infoRow(p, 'Category', item.categoryLabel),
+        _infoRow(p, 'Folder', item.folder),
+        _infoRow(p, 'Status', item.isMissingOnDisk ? 'Missing on disk' : item.statusLabel),
         _infoRow(p, 'Size', item.totalLabel),
         _infoRow(p, 'Downloaded', '${item.downloadedLabel} ($pct%)'),
         _infoRow(p, 'Speed', item.speedLabel),
@@ -399,14 +430,35 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
         TextField(
           controller: _checksumCtrl,
           style: TextStyle(color: p.textPrimary, fontSize: 12),
+          onChanged: (v) {
+            item.expectedChecksum = v.trim();
+            widget.onChanged?.call();
+          },
           decoration: InputDecoration(
-            labelText: 'SHA-256 Checksum (demo)',
+            labelText: '${item.checksumAlgorithm} Checksum',
+            hintText: 'Paste expected hash or tap Verify',
             suffixIcon: TextButton(
               onPressed: () {
+                if (item.status != DownloadStatus.completed) {
+                  setState(() => _checksumResult = 'Finish downloading before verifying.');
+                  return;
+                }
+                final hash = NdmFfi.computeFileChecksum(item.fullPath, item.checksumAlgorithm);
                 setState(() {
-                  _checksumResult = _checksumCtrl.text.trim().length == 64
-                      ? 'Valid 64-hex format — ready for C++20 verify'
-                      : 'Enter 64 hex characters';
+                  if (hash == null) {
+                    _checksumResult = 'File not found on disk (${item.fullPath}).';
+                  } else {
+                    item.calculatedChecksum = hash;
+                    final expected = _checksumCtrl.text.trim().toLowerCase();
+                    if (expected.isEmpty) {
+                      _checksumResult = '${item.checksumAlgorithm}: $hash';
+                    } else if (expected == hash.toLowerCase()) {
+                      _checksumResult = 'MATCH ✓ ($hash)';
+                    } else {
+                      _checksumResult = 'MISMATCH ✗\nGot: $hash';
+                    }
+                    widget.onChanged?.call();
+                  }
                 });
               },
               child: const Text('Verify'),
@@ -423,8 +475,16 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
           const SizedBox(height: 6),
           Align(
             alignment: Alignment.centerLeft,
-            child: Text(_checksumResult!,
-                style: TextStyle(color: p.statusCompleted, fontSize: 12)),
+            child: SelectableText(
+              _checksumResult!,
+              style: TextStyle(
+                color: _checksumResult!.startsWith('MISMATCH') ||
+                        _checksumResult!.startsWith('File not')
+                    ? p.statusError
+                    : p.statusCompleted,
+                fontSize: 12,
+              ),
+            ),
           ),
         ],
       ],
@@ -441,48 +501,85 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
             Text('Speed Limit', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
             Switch(
               value: _speedLimitEnabled,
-              onChanged: (v) => setState(() => _speedLimitEnabled = v),
+              onChanged: (v) {
+                setState(() {
+                  _speedLimitEnabled = v;
+                  item.speedLimitKb = v ? _speedLimitKb.round() : 0;
+                });
+                widget.onChanged?.call();
+              },
             ),
           ],
         ),
+        if (_speedLimitEnabled) ...[
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text('Max Speed', style: TextStyle(color: p.textSecondary, fontSize: 12)),
+              Text('${_speedLimitKb.round()} KB/s',
+                  style: TextStyle(color: p.accentBright, fontSize: 12, fontWeight: FontWeight.w700)),
+            ],
+          ),
+          Slider(
+            value: _speedLimitKb.clamp(64, 10240),
+            min: 64,
+            max: 10240,
+            divisions: 32,
+            onChanged: (v) {
+              setState(() {
+                _speedLimitKb = v;
+                item.speedLimitKb = v.round();
+              });
+              widget.onChanged?.call();
+            },
+          ),
+        ],
         const SizedBox(height: 8),
         Text(
           'Connections (${item.parts.length} Parts)',
           style: TextStyle(color: p.textSecondary, fontSize: 12, fontWeight: FontWeight.w600),
         ),
         const SizedBox(height: 8),
-        ...item.parts.map((part) => Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: Row(
-                children: [
-                  SizedBox(
-                    width: 28,
-                    child: Text('#${part.index}',
-                        style: TextStyle(color: p.textSecondary, fontSize: 11)),
-                  ),
-                  Expanded(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: LinearProgressIndicator(
-                        value: part.progress,
-                        minHeight: 6,
-                        backgroundColor: p.surfaceAlt,
-                        color: part.progress >= 1.0
-                            ? p.statusCompleted
-                            : (part.active ? sColor : p.statusPaused),
+        if (item.parts.isEmpty)
+          Text(
+            item.kind == 'HLS'
+                ? 'Segmented HLS stream (${item.threads} workers max).'
+                : 'Single-stream connection (server did not expose byte ranges).',
+            style: TextStyle(color: p.textSecondary, fontSize: 12),
+          )
+        else
+          ...item.parts.map((part) => Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      child: Text('#${part.index}',
+                          style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                    ),
+                    Expanded(
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: LinearProgressIndicator(
+                          value: part.progress,
+                          minHeight: 6,
+                          backgroundColor: p.surfaceAlt,
+                          color: part.progress >= 1.0
+                              ? p.statusCompleted
+                              : (part.active ? sColor : p.statusPaused),
+                        ),
                       ),
                     ),
-                  ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 34,
-                    child: Text('${(part.progress * 100).round()}%',
-                        textAlign: TextAlign.end,
-                        style: TextStyle(color: p.textSecondary, fontSize: 11)),
-                  ),
-                ],
-              ),
-            )),
+                    const SizedBox(width: 8),
+                    SizedBox(
+                      width: 34,
+                      child: Text('${(part.progress * 100).round()}%',
+                          textAlign: TextAlign.end,
+                          style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                    ),
+                  ],
+                ),
+              )),
       ],
     );
   }
@@ -496,7 +593,13 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
         return ChoiceChip(
           label: Text(opt),
           selected: _onCompletion == opt,
-          onSelected: (_) => setState(() => _onCompletion = opt),
+          onSelected: (_) {
+            setState(() {
+              _onCompletion = opt;
+              widget.item.onCompletion = opt;
+            });
+            widget.onChanged?.call();
+          },
         );
       }).toList(),
     );

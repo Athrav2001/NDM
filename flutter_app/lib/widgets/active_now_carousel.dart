@@ -6,12 +6,14 @@ import '../theme/neo_themes.dart';
 
 class ActiveNowCarousel extends StatelessWidget {
   final List<DemoDownload> activeItems;
+  final String totalSpeedLabel;
   final ValueChanged<DemoDownload> onItemTap;
   final ValueChanged<DemoDownload> onTogglePause;
 
   const ActiveNowCarousel({
     super.key,
     required this.activeItems,
+    required this.totalSpeedLabel,
     required this.onItemTap,
     required this.onTogglePause,
   });
@@ -40,7 +42,7 @@ class ActiveNowCarousel extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '18.0 MB/s',
+                  totalSpeedLabel,
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,

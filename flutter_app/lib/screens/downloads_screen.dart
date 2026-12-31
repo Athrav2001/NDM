@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../engine/ndm_android_bridge.dart';
+import '../engine/ndm_storage.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/active_now_carousel.dart';
@@ -12,26 +14,34 @@ import 'file_checksum_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final List<DemoDownload> downloads;
+  final String totalSpeedLabel;
   final VoidCallback onOpenAddMenu;
   final VoidCallback onOpenBrowser;
   final VoidCallback onOpenSettings;
   final VoidCallback onStopAll;
   final void Function(String mode) onDeleteBulkMode;
   final void Function(DemoDownload item) onTogglePause;
-  final void Function(DemoDownload item) onRemove;
+  final void Function(DemoDownload item) onRedownload;
+  final void Function(DemoDownload item, bool deleteFile) onRemove;
   final void Function(DemoDownload item, String newName) onRename;
+  final VoidCallback onChanged;
+  final List<({String label, String url})> Function() getBrowserImportLinks;
 
   const DownloadsScreen({
     super.key,
     required this.downloads,
+    required this.totalSpeedLabel,
     required this.onOpenAddMenu,
     required this.onOpenBrowser,
     required this.onOpenSettings,
     required this.onStopAll,
     required this.onDeleteBulkMode,
     required this.onTogglePause,
+    required this.onRedownload,
     required this.onRemove,
     required this.onRename,
+    required this.onChanged,
+    required this.getBrowserImportLinks,
   });
 
   @override
@@ -73,6 +83,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         onTogglePause: () => widget.onTogglePause(item),
         onRemove: () => _confirmDelete(item),
         onRename: () => _openEdit(item),
+        onChanged: widget.onChanged,
       ),
     );
   }
@@ -84,6 +95,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => EditDownloadSheet(
         item: item,
+        browserLinks: widget.getBrowserImportLinks(),
         onSave: ({
           required String name,
           required String url,
@@ -91,9 +103,26 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           required int threads,
           required int speedLimitKb,
           required String headers,
+          required String userAgent,
+          required String referer,
+          required String username,
+          required String password,
+          required String checksumAlgorithm,
+          required String checksumValue,
+          required bool useFfmpegMp4Conversion,
         }) {
+          item.url = url;
           item.folder = folder;
           item.threads = threads;
+          item.speedLimitKb = speedLimitKb;
+          item.headersRaw = headers;
+          item.userAgent = userAgent;
+          item.referer = referer;
+          item.username = username;
+          item.password = password;
+          item.checksumAlgorithm = checksumAlgorithm;
+          item.expectedChecksum = checksumValue;
+          item.useFfmpegMp4Conversion = useFfmpegMp4Conversion;
           widget.onRename(item, name);
         },
       ),
@@ -103,9 +132,56 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   Future<void> _confirmDelete(DemoDownload item) async {
     final result = await showNeoDeleteDialog(context, title: item.name);
     if (result != null) {
-      widget.onRemove(item);
+      widget.onRemove(item, result);
       setState(() => _selectedIds.remove(item.id));
     }
+  }
+
+  Future<void> _moveSelectedToCategory(List<DemoDownload> selected) async {
+    final cats = NdmStorage.loadCategories();
+    final chosen = await showModalBottomSheet<StoredCategoryRule>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Text('Move to Category',
+                    style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+              ...cats.map((c) => ListTile(
+                    leading: Icon(categoryIconAt(c.iconIndex), color: p.accentBright),
+                    title: Text(c.name),
+                    subtitle: Text(c.defaultFolder, maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () => Navigator.pop(ctx, c),
+                  )),
+            ],
+          ),
+        );
+      },
+    );
+    if (chosen == null || !mounted) return;
+    setState(() {
+      for (final d in selected) {
+        d.categoryLabel = chosen.name;
+        d.folder = chosen.defaultFolder;
+      }
+    });
+    widget.onChanged();
+    _showSnack('Moved ${selected.length} item(s) to ${chosen.name}');
   }
 
   void _showSnack(String msg) {
@@ -369,6 +445,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           SliverToBoxAdapter(
             child: ActiveNowCarousel(
               activeItems: _activeItems,
+              totalSpeedLabel: widget.totalSpeedLabel,
               onItemTap: _openDetail,
               onTogglePause: widget.onTogglePause,
             ),
@@ -614,10 +691,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         IconButton(
           tooltip: 'Delete',
           constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-          onPressed: () {
+          onPressed: () async {
             final toDelete = selected.toList();
+            final res = await showNeoDeleteDialog(
+              context,
+              title: '${toDelete.length} selected download(s)',
+            );
+            if (res == null || !mounted) return;
             for (final d in toDelete) {
-              widget.onRemove(d);
+              widget.onRemove(d, res);
             }
             setState(() => _selectedIds.clear());
           },
@@ -625,7 +707,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
         PopupMenuButton<String>(
           icon: Icon(Icons.more_vert_rounded, color: p.textPrimary),
-          onSelected: (v) {
+          onSelected: (v) async {
             final first = selected.isNotEmpty ? selected.first : null;
             switch (v) {
               case 'all':
@@ -659,18 +741,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 if (first != null) _openDetail(first);
                 break;
               case 'open':
-                _showSnack('Open file (demo UI)');
+                if (first != null) {
+                  final ok = await NdmAndroidBridge.openFile(first.fullPath);
+                  if (!ok && mounted) _showSnack('File not found or no app to open it.');
+                }
                 break;
               case 'share':
-                _showSnack('Share ${selected.length} item(s) (demo UI)');
+                final paths = selected.map((e) => e.fullPath).toList();
+                await NdmAndroidBridge.shareFiles(paths);
                 break;
               case 'redownload':
-                _showSnack('Re-download queued (demo UI)');
+                for (final d in selected) {
+                  widget.onRedownload(d);
+                }
+                setState(() => _selectedIds.clear());
                 break;
               case 'category':
-                Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const CategoriesScreen()),
-                );
+                await _moveSelectedToCategory(selected);
                 break;
               case 'copy_link':
                 if (first != null) {
@@ -680,7 +767,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 break;
               case 'copy_curl':
                 if (first != null) {
-                  Clipboard.setData(ClipboardData(text: 'curl -L -O "${first.url}"'));
+                  final buf = StringBuffer('curl -L -o "${first.name}"');
+                  if (first.userAgent.isNotEmpty) buf.write(' -A "${first.userAgent}"');
+                  if (first.referer.isNotEmpty) buf.write(' -e "${first.referer}"');
+                  if (first.username.isNotEmpty) buf.write(' -u "${first.username}:${first.password}"');
+                  if (first.headersRaw.trim().isNotEmpty) {
+                    for (final h in first.headersRaw.split('\n')) {
+                      final t = h.trim();
+                      if (t.isNotEmpty) buf.write(' -H "$t"');
+                    }
+                  }
+                  buf.write(' "${first.url}"');
+                  Clipboard.setData(ClipboardData(text: buf.toString()));
                   _showSnack('Copied as cURL');
                 }
                 break;

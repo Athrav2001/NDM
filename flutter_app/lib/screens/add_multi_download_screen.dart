@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../engine/ndm_ffi.dart';
+import '../engine/ndm_storage.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
 import '../widgets/extra_config_sheet.dart';
@@ -19,7 +21,7 @@ class MultiDownloadCandidate {
     this.isHls = false,
     this.selected = true,
     ExtraConfigData? extraConfig,
-  }) : extraConfig = extraConfig ?? ExtraConfigData();
+  }) : extraConfig = extraConfig ?? ExtraConfigData(threads: NdmStorage.defaultThreads);
 }
 
 class AddMultiDownloadScreen extends StatefulWidget {
@@ -37,40 +39,30 @@ class AddMultiDownloadScreen extends StatefulWidget {
 }
 
 class _AddMultiDownloadScreenState extends State<AddMultiDownloadScreen> {
-  static const List<String> _categories = [
-    'General',
-    'Videos',
-    'Music',
-    'Compressed',
-    'Programs',
-    'Pictures',
-    'Documents',
-  ];
-
   late final List<MultiDownloadCandidate> _items;
+  late final List<StoredCategoryRule> _categories;
   String _searchQuery = '';
   bool _allInOneCategory = true;
   bool _allInOneLocation = true;
-  String _selectedCategory = 'General';
-  String _selectedFolder = '/storage/emulated/0/Download/NDM';
+  late String _selectedCategory;
+  late String _selectedFolder;
 
   @override
   void initState() {
     super.initState();
     _items = widget.candidates;
-  }
-
-  RegExp? _wildcardToRegex(String input) {
-    final q = input.trim();
-    if (q.isEmpty) return null;
-    final escaped = RegExp.escape(q).replaceAll(r'\*', '.*').replaceAll(r'\?', '.');
-    return RegExp(escaped, caseSensitive: false);
+    _categories = NdmStorage.loadCategories();
+    _selectedCategory = _categories.isNotEmpty ? _categories.first.name : 'General';
+    _selectedFolder = NdmStorage.defaultFolder;
   }
 
   List<MultiDownloadCandidate> get _filtered {
-    final rx = _wildcardToRegex(_searchQuery);
-    if (rx == null) return _items;
-    return _items.where((e) => rx.hasMatch(e.name) || rx.hasMatch(e.url)).toList();
+    final q = _searchQuery.trim();
+    if (q.isEmpty) return _items;
+    final pat = '*$q*';
+    return _items
+        .where((e) => NdmFfi.wildcardMatch(e.name, pat) || NdmFfi.wildcardMatch(e.url, pat))
+        .toList();
   }
 
   void _selectAll() {
@@ -107,6 +99,7 @@ class _AddMultiDownloadScreenState extends State<AddMultiDownloadScreen> {
     final p = context.neo;
     final filtered = _filtered;
     final selectedCount = _items.where((e) => e.selected).length;
+    final catNames = _categories.map((c) => c.name).toList();
 
     return Scaffold(
       appBar: AppBar(
@@ -159,7 +152,7 @@ class _AddMultiDownloadScreenState extends State<AddMultiDownloadScreen> {
                     value: _allInOneCategory,
                     onChanged: (v) => setState(() => _allInOneCategory = v),
                   ),
-                  if (_allInOneCategory)
+                  if (_allInOneCategory && catNames.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 8),
                       child: DropdownButtonFormField<String>(
@@ -168,11 +161,16 @@ class _AddMultiDownloadScreenState extends State<AddMultiDownloadScreen> {
                           labelText: 'Category',
                           isDense: true,
                         ),
-                        items: _categories
+                        items: catNames
                             .map((c) => DropdownMenuItem(value: c, child: Text(c)))
                             .toList(),
                         onChanged: (v) {
-                          if (v != null) setState(() => _selectedCategory = v);
+                          if (v == null) return;
+                          final rule = NdmStorage.findCategoryByName(v);
+                          setState(() {
+                            _selectedCategory = v;
+                            if (rule != null) _selectedFolder = rule.defaultFolder;
+                          });
                         },
                       ),
                     ),
