@@ -48,27 +48,20 @@ jobs:
         working-directory: flutter_app
         run: flutter analyze --no-fatal-infos
 
-      - name: Build Debug APKs
+      - name: Build Debug APK (arm64-v8a)
         working-directory: flutter_app
-        run: flutter build apk --debug --split-per-abi
+        run: flutter build apk --debug --target-platform android-arm64 --split-per-abi
 
-      - name: Build Universal Debug APK
-        working-directory: flutter_app
-        run: flutter build apk --debug
-
-      - name: Rename universal APK clearly
+      - name: Rename arm64 APK clearly
         working-directory: flutter_app/build/app/outputs/flutter-apk
         run: |
-          if [ -f "app-debug.apk" ]; then
-            cp app-debug.apk NDM-universal-debug.apk
+          if [ -f "app-arm64-v8a-debug.apk" ]; then
+            cp app-arm64-v8a-debug.apk NDM-arm64-v8a-debug.apk
           fi
 
-      - name: Upload NDM Debug APKs
+      - name: Upload NDM Debug APK (arm64-v8a)
         uses: actions/upload-artifact@v4
         with:
-          name: NDM-flutter-debug-apks
-          path: |
-            flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
-            flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-debug.apk
-            flutter_app/build/app/outputs/flutter-apk/NDM-universal-debug.apk
-          if-no-files-found: warn
+          name: NDM-arm64-v8a-debug
+          path: flutter_app/build/app/outputs/flutter-apk/NDM-arm64-v8a-debug.apk
+          if-no-files-found: error
