@@ -321,6 +321,41 @@ NDM_API int32_t ndm_atomic_write_file(
     size_t content_len
 );
 
+// Reads a file into caller-owned memory. A null output with zero capacity
+// returns the required byte count; otherwise returns bytes read or a negative
+// error code. Files larger than 64 MiB are rejected.
+NDM_API int64_t ndm_read_file(
+    const char* file_path,
+    uint8_t* out_content,
+    size_t out_capacity
+);
+
+// Appends bytes to a file and fsyncs the result. Returns 0 on success.
+NDM_API int32_t ndm_append_file(
+    const char* file_path,
+    const uint8_t* content,
+    size_t content_len
+);
+
+// Removes a regular file. Returns 0 on success, negative on failure.
+NDM_API int32_t ndm_delete_file(const char* file_path);
+
+// Global download concurrency scheduler. Returns 1 for active, 0 for pending.
+NDM_API int32_t ndm_scheduler_start(int64_t download_id, int32_t max_active);
+// Releases an active slot and promotes the oldest pending id, or returns -1.
+NDM_API int64_t ndm_scheduler_finish(int64_t download_id);
+// Cancels active or pending work and optionally returns the promoted id.
+NDM_API int32_t ndm_scheduler_cancel(int64_t download_id, int64_t* promoted_id);
+NDM_API int32_t ndm_scheduler_is_active(int64_t download_id);
+NDM_API int32_t ndm_scheduler_active_count(void);
+NDM_API int32_t ndm_scheduler_clear_pending(void);
+// Shared per-download leaky-bucket pacing. Returns required sleep time in ms.
+NDM_API int32_t ndm_speed_limit_delay_ms(int64_t download_id, int64_t chunk_bytes, int64_t limit_bps);
+NDM_API void ndm_speed_limit_reset(int64_t download_id);
+NDM_API int32_t ndm_retry_next_delay_ms(int64_t download_id, int32_t max_retries);
+NDM_API void ndm_retry_reset(int64_t download_id);
+NDM_API int64_t ndm_effective_speed_limit_bps(int32_t item_limit_kb, int32_t global_limit_kb);
+
 // Fast POSIX stat() regular file existence check (OG RemovedDownloadsFromDiskTracker.kt).
 // Returns 1 if file exists, 0 otherwise.
 NDM_API int32_t ndm_file_exists_on_disk(const char* file_path);

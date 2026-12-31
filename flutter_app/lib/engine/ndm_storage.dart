@@ -105,8 +105,67 @@ class NdmStorage {
     try {
       final dir = await getApplicationDocumentsDirectory();
       _appDocsPath = dir.path;
+      await _migrateDownloadsToNativeFile();
     } catch (_) {}
     _installLocalCrashLogger();
+  }
+
+  static String? get _downloadsFilePath {
+    final base = _appDocsPath;
+    if (base == null) return null;
+    return '$base/ndm_downloads.json';
+  }
+
+  static String? _nativePreferencePath(String key) {
+    final base = _appDocsPath;
+    if (base == null) return null;
+    final safeKey = base64Url.encode(utf8.encode(key)).replaceAll('=', '');
+    return '$base/ndm_pref_$safeKey';
+  }
+
+  static String? _readPreference(String key) {
+    final path = _nativePreferencePath(key);
+    if (path != null) {
+      final bytes = NdmFfi.readFileBytes(path);
+      if (bytes != null) return utf8.decode(bytes, allowMalformed: true);
+    }
+    final legacy = _prefs?.get(key);
+    if (legacy is List<String>) return jsonEncode(legacy);
+    return legacy?.toString();
+  }
+
+  static Future<void> _writePreference(String key, String value) async {
+    final path = _nativePreferencePath(key);
+    if (path != null && NdmFfi.isLoaded) {
+      if (!NdmFfi.atomicWriteFile(path, utf8.encode(value))) {
+        throw FileSystemException('Could not persist native preference', path);
+      }
+      return;
+    }
+    await _prefs?.setString(key, value);
+  }
+
+  static bool _readBool(String key, bool fallback) {
+    final raw = _readPreference(key);
+    if (raw == null) return fallback;
+    if (raw.toLowerCase() == 'true') return true;
+    if (raw.toLowerCase() == 'false') return false;
+    return fallback;
+  }
+
+  static double _readDouble(String key, double fallback) =>
+      double.tryParse(_readPreference(key) ?? '') ?? fallback;
+
+  static int _readInt(String key, int fallback) =>
+      int.tryParse(_readPreference(key) ?? '') ?? fallback;
+
+  static Future<void> _migrateDownloadsToNativeFile() async {
+    final path = _downloadsFilePath;
+    final legacy = _prefs?.getString(_kDownloadsJson);
+    if (path == null || NdmFfi.fileExistsOnDisk(path) || legacy == null || legacy.isEmpty) {
+      return;
+    }
+    NdmFfi.atomicWriteFile(path, utf8.encode(legacy));
   }
 
   static void _installLocalCrashLogger() {
@@ -123,13 +182,12 @@ class NdmStorage {
   static Future<void> writeCrashLog(String entry) async {
     try {
       final base = _appDocsPath ?? (await getApplicationDocumentsDirectory()).path;
-      final file = File('$base/ndm_crash.log');
       final ts = DateTime.now().toIso8601String();
-      await file.writeAsString(
-        '[$ts]\n$entry\n---\n',
-        mode: FileMode.append,
-        flush: true,
-      );
+      final path = '$base/ndm_crash.log';
+      final bytes = utf8.encode('[$ts]\n$entry\n---\n');
+      if (!NdmFfi.isLoaded || !NdmFfi.appendFileBytes(path, bytes)) {
+        await File(path).writeAsBytes(bytes, mode: FileMode.append, flush: true);
+      }
     } catch (_) {}
   }
 
@@ -144,7 +202,10 @@ class NdmStorage {
     final f = _adBlockCacheFile(url);
     if (f == null) return;
     try {
-      await f.writeAsString(rulesText, flush: true);
+      final bytes = utf8.encode(rulesText);
+      if (!NdmFfi.isLoaded || !NdmFfi.atomicWriteFile(f.path, bytes)) {
+        await f.writeAsBytes(bytes, flush: true);
+      }
     } catch (_) {}
   }
 
@@ -152,7 +213,8 @@ class NdmStorage {
     final f = _adBlockCacheFile(url);
     if (f == null) return null;
     try {
-      if (await f.exists()) return await f.readAsString();
+      final bytes = NdmFfi.readFileBytes(f.path);
+      if (bytes != null) return utf8.decode(bytes, allowMalformed: true);
     } catch (_) {}
     return null;
   }
@@ -161,38 +223,42 @@ class NdmStorage {
     final f = _adBlockCacheFile(url);
     if (f == null) return;
     try {
-      if (await f.exists()) await f.delete();
+      if (NdmFfi.isLoaded) {
+        if (!NdmFfi.deleteFile(f.path) && await f.exists()) await f.delete();
+      } else if (await f.exists()) {
+        await f.delete();
+      }
     } catch (_) {}
   }
 
-  static bool get isOnboardingDone => _prefs?.getBool(_kOnboardingDone) ?? false;
+  static bool get isOnboardingDone => _readBool(_kOnboardingDone, false);
   static Future<void> setOnboardingDone(bool value) async =>
-      await _prefs?.setBool(_kOnboardingDone, value);
+      await _writePreference(_kOnboardingDone, value.toString());
 
-  static bool get autoSystemTheme => _prefs?.getBool(_kAutoTheme) ?? true;
+  static bool get autoSystemTheme => _readBool(_kAutoTheme, true);
   static Future<void> setAutoSystemTheme(bool value) async =>
-      await _prefs?.setBool(_kAutoTheme, value);
+      await _writePreference(_kAutoTheme, value.toString());
 
-  static NeoThemePreset get manualPreset => _parsePreset(_prefs?.getString(_kManualPreset));
+  static NeoThemePreset get manualPreset => _parsePreset(_readPreference(_kManualPreset));
   static Future<void> setManualPreset(NeoThemePreset preset) async =>
-      await _prefs?.setString(_kManualPreset, preset.name);
+      await _writePreference(_kManualPreset, preset.name);
 
   static NeoThemePreset get preferredDarkPreset {
-    final p = _parsePreset(_prefs?.getString(_kPreferredDark));
+    final p = _parsePreset(_readPreference(_kPreferredDark));
     return p == NeoThemePreset.daylightLight ? NeoThemePreset.violetGlass : p;
   }
 
   static Future<void> setPreferredDarkPreset(NeoThemePreset preset) async =>
-      await _prefs?.setString(_kPreferredDark, preset.name);
+      await _writePreference(_kPreferredDark, preset.name);
 
   static String get defaultFolder =>
-      _prefs?.getString(_kDefaultFolder) ?? '/storage/emulated/0/Download/NDM';
+      _readPreference(_kDefaultFolder) ?? '/storage/emulated/0/Download/NDM';
   static Future<void> setDefaultFolder(String folder) async =>
-      await _prefs?.setString(_kDefaultFolder, folder);
+      await _writePreference(_kDefaultFolder, folder);
 
-  static int get defaultThreads => (_prefs?.getInt(_kDefaultThreads) ?? 8).clamp(1, 32);
+  static int get defaultThreads => _readInt(_kDefaultThreads, 8).clamp(1, 32);
   static Future<void> setDefaultThreads(int threads) async =>
-      await _prefs?.setInt(_kDefaultThreads, threads.clamp(1, 32));
+      await _writePreference(_kDefaultThreads, threads.clamp(1, 32).toString());
 
   static bool get useCategoryByDefault => getBoolSetting('ndm_use_cat', true);
   static bool get autoStartOnBoot => getBoolSetting('ndm_autostart', true);
@@ -210,30 +276,35 @@ class NdmStorage {
   static bool get deletePartialOnCancel => getBoolSetting('ndm_del_part', true);
   static bool get sparseFileAllocation => getBoolSetting('ndm_sparse', true);
   static bool get browserIconInLauncher => getBoolSetting('ndm_browser_icon', true);
-  static bool get browserAdBlock => _prefs?.getBool('ndm_browser_adblock') ?? true;
+  static bool get browserAdBlock => _readBool('ndm_browser_adblock', true);
   static Future<void> setBrowserAdBlock(bool v) async =>
-      await _prefs?.setBool('ndm_browser_adblock', v);
+      await _writePreference('ndm_browser_adblock', v.toString());
 
-  static String get userAgentPreset => _prefs?.getString('ndm_user_agent') ?? 'Android';
+  static String get userAgentPreset => _readPreference('ndm_user_agent') ?? 'Android';
   static Future<void> setUserAgentPreset(String v) async =>
-      await _prefs?.setString('ndm_user_agent', v);
+      await _writePreference('ndm_user_agent', v);
 
-  static bool getBoolSetting(String key, bool fallback) => _prefs?.getBool(key) ?? fallback;
+  static bool getBoolSetting(String key, bool fallback) => _readBool(key, fallback);
   static Future<void> setBoolSetting(String key, bool value) async =>
-      await _prefs?.setBool(key, value);
+      await _writePreference(key, value.toString());
 
-  static double getDoubleSetting(String key, double fallback) =>
-      _prefs?.getDouble(key) ?? fallback;
+  static double getDoubleSetting(String key, double fallback) => _readDouble(key, fallback);
   static Future<void> setDoubleSetting(String key, double value) async =>
-      await _prefs?.setDouble(key, value);
+      await _writePreference(key, value.toString());
 
   static String getStringSetting(String key, String fallback) =>
-      _prefs?.getString(key) ?? fallback;
+      _readPreference(key) ?? fallback;
   static Future<void> setStringSetting(String key, String value) async =>
-      await _prefs?.setString(key, value);
+      await _writePreference(key, value);
 
   static List<String> loadRecentFolders() {
-    final saved = _prefs?.getStringList(_kRecentFolders);
+    final raw = _readPreference(_kRecentFolders);
+    List<String>? saved;
+    if (raw != null) {
+      try {
+        saved = (jsonDecode(raw) as List<dynamic>).cast<String>();
+      } catch (_) {}
+    }
     if (saved == null || saved.isEmpty) {
       return [defaultFolder, '/storage/emulated/0/Download'];
     }
@@ -241,10 +312,10 @@ class NdmStorage {
   }
 
   static Future<void> saveRecentFolders(List<String> folders) async =>
-      await _prefs?.setStringList(_kRecentFolders, folders.take(10).toList());
+      await _writePreference(_kRecentFolders, jsonEncode(folders.take(10).toList()));
 
   static ProxyConfigResult loadProxyConfig() {
-    final raw = _prefs?.getString(_kProxyJson);
+    final raw = _readPreference(_kProxyJson);
     if (raw == null || raw.isEmpty) return const ProxyConfigResult(mode: 'Direct');
     try {
       final m = jsonDecode(raw) as Map<String, dynamic>;
@@ -263,7 +334,7 @@ class NdmStorage {
   }
 
   static Future<void> saveProxyConfig(ProxyConfigResult cfg) async {
-    await _prefs?.setString(
+    await _writePreference(
       _kProxyJson,
       jsonEncode({
         'mode': cfg.mode,
@@ -278,7 +349,7 @@ class NdmStorage {
   }
 
   static List<StoredCategoryRule> loadCategories() {
-    final raw = _prefs?.getString(_kCategoriesJson);
+    final raw = _readPreference(_kCategoriesJson);
     if (raw == null || raw.isEmpty) return buildDefaultStoredCategories();
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -291,7 +362,7 @@ class NdmStorage {
   }
 
   static Future<void> saveCategories(List<StoredCategoryRule> items) async {
-    await _prefs?.setString(
+    await _writePreference(
       _kCategoriesJson,
       jsonEncode(items.map((c) => c.toJson()).toList()),
     );
@@ -314,7 +385,7 @@ class NdmStorage {
   }
 
   static List<DemoAdBlockList> loadAdBlockLists() {
-    final raw = _prefs?.getString(_kAdBlockListsJson);
+    final raw = _readPreference(_kAdBlockListsJson);
     if (raw == null || raw.isEmpty) return buildDefaultAdBlockLists();
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -327,14 +398,14 @@ class NdmStorage {
   }
 
   static Future<void> saveAdBlockLists(List<DemoAdBlockList> items) async {
-    await _prefs?.setString(
+    await _writePreference(
       _kAdBlockListsJson,
       jsonEncode(items.map((l) => l.toJson()).toList()),
     );
   }
 
   static List<DemoBookmark> loadBookmarks() {
-    final raw = _prefs?.getString('ndm_bookmarks_json');
+    final raw = _readPreference('ndm_bookmarks_json');
     if (raw == null || raw.isEmpty) return buildDefaultBookmarks();
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -351,14 +422,14 @@ class NdmStorage {
   }
 
   static Future<void> saveBookmarks(List<DemoBookmark> items) async {
-    await _prefs?.setString(
+    await _writePreference(
       'ndm_bookmarks_json',
       jsonEncode(items.map((b) => {'title': b.title, 'url': b.url}).toList()),
     );
   }
 
   static List<DemoHistoryEntry> loadHistory() {
-    final raw = _prefs?.getString('ndm_history_json');
+    final raw = _readPreference('ndm_history_json');
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -376,7 +447,7 @@ class NdmStorage {
   }
 
   static Future<void> saveHistory(List<DemoHistoryEntry> items) async {
-    await _prefs?.setString(
+    await _writePreference(
       'ndm_history_json',
       jsonEncode(
         items
@@ -388,7 +459,7 @@ class NdmStorage {
   }
 
   static List<DemoBrowserTab> loadTabs() {
-    final raw = _prefs?.getString(_kTabsJson);
+    final raw = _readPreference(_kTabsJson);
     if (raw == null || raw.isEmpty) {
       return [DemoBrowserTab(id: 1, title: 'NDM Browser Home', url: '')];
     }
@@ -411,7 +482,7 @@ class NdmStorage {
   }
 
   static Future<void> saveTabs(List<DemoBrowserTab> tabs) async {
-    await _prefs?.setString(
+    await _writePreference(
       _kTabsJson,
       jsonEncode(tabs.map((t) => {'id': t.id, 'title': t.title, 'url': t.url}).toList()),
     );
@@ -425,7 +496,11 @@ class NdmStorage {
   }
 
   static List<DemoDownload> loadDownloads() {
-    final raw = _prefs?.getString(_kDownloadsJson);
+    final path = _downloadsFilePath;
+    final nativeBytes = path == null ? null : NdmFfi.readFileBytes(path);
+    final raw = nativeBytes == null
+        ? _prefs?.getString(_kDownloadsJson)
+        : utf8.decode(nativeBytes, allowMalformed: true);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -504,9 +579,9 @@ class NdmStorage {
     }
   }
 
-  static int get searchEngineId => _prefs?.getInt('ndm_search_engine_id') ?? 0;
+  static int get searchEngineId => _readInt('ndm_search_engine_id', 0);
   static Future<void> setSearchEngineId(int v) async =>
-      await _prefs?.setInt('ndm_search_engine_id', v.clamp(0, 4));
+      await _writePreference('ndm_search_engine_id', v.clamp(0, 4).toString());
 
   static Future<void> saveDownloads(List<DemoDownload> items) async {
     final encoded = jsonEncode(
@@ -550,6 +625,13 @@ class NdmStorage {
               })
           .toList(),
     );
-    await _prefs?.setString(_kDownloadsJson, encoded);
+    final path = _downloadsFilePath;
+    if (path != null && NdmFfi.isLoaded) {
+      if (!NdmFfi.atomicWriteFile(path, utf8.encode(encoded))) {
+        throw FileSystemException('Could not persist download state through native engine', path);
+      }
+      return;
+    }
+    await _writePreference(_kDownloadsJson, encoded);
   }
 }

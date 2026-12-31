@@ -39,6 +39,7 @@ class NdmDownloadManager {
 
   final Map<int, _ActiveTask> _tasks = {};
   final List<DemoDownload> _pendingQueue = [];
+  final Map<int, DemoDownload> _itemsById = {};
 
   bool isRunning(int id) => _tasks.containsKey(id);
   int get activeCount => _tasks.length;
@@ -154,6 +155,20 @@ class NdmDownloadManager {
 
   Future<void> startDownload(DemoDownload item) async {
     if (_tasks.containsKey(item.id)) return;
+    _itemsById[item.id] = item;
+    if (NdmFfi.isLoaded) {
+      final scheduled = NdmFfi.schedulerStart(item.id, NdmStorage.maxConcurrentDownloads);
+      if (scheduled == 0) {
+        item.status = DownloadStatus.queued;
+        item.speedLabel = 'Waiting slot…';
+        item.speedBps = 0;
+        item.etaLabel = '—';
+        onUpdate();
+        return;
+      }
+      if (scheduled == 1) await _runDownload(item);
+      return;
+    }
     _pendingQueue.removeWhere((e) => e.id == item.id);
 
     final limit = NdmStorage.maxConcurrentDownloads;
@@ -187,7 +202,9 @@ class NdmDownloadManager {
           break;
         } catch (e) {
           if (task.cancelled) break;
-          final delayMs = NdmFfi.calcRetryDelayMs(attempt, maxRetries);
+          final delayMs = NdmFfi.isLoaded
+              ? NdmFfi.retryNextDelayMs(item.id, maxRetries)
+              : NdmFfi.calcRetryDelayMs(attempt, maxRetries);
           if (delayMs >= 0) {
             attempt++;
             item.status = DownloadStatus.retrying;
@@ -221,7 +238,15 @@ class NdmDownloadManager {
         } catch (_) {}
       }
       _tasks.remove(item.id);
-      _pumpPending();
+      NdmFfi.speedLimitReset(item.id);
+      NdmFfi.retryReset(item.id);
+      if (NdmFfi.isLoaded) {
+        final promotedId = NdmFfi.schedulerFinish(item.id);
+        final promoted = _itemsById[promotedId];
+        if (promoted != null) _runDownload(promoted);
+      } else {
+        _pumpPending();
+      }
       if (!NdmFfi.shouldKeepAliveService(activeDownloads: _tasks.length)) {
         NdmAndroidBridge.stopForegroundNotification();
       }
@@ -229,15 +254,7 @@ class NdmDownloadManager {
   }
 
   int getEffectiveSpeedLimitBps(DemoDownload item) {
-    final itemLimit = item.speedLimitKb;
-    final globalLimit = NdmStorage.globalSpeedLimitKb;
-    int kb = 0;
-    if (itemLimit > 0 && globalLimit > 0) {
-      kb = itemLimit < globalLimit ? itemLimit : globalLimit;
-    } else {
-      kb = itemLimit > 0 ? itemLimit : globalLimit;
-    }
-    return kb * 1024;
+    return NdmFfi.effectiveSpeedLimitBps(item.speedLimitKb, NdmStorage.globalSpeedLimitKb);
   }
 
   Future<void> _downloadHttp(DemoDownload item, _ActiveTask task) async {
@@ -530,10 +547,9 @@ class NdmDownloadManager {
 
         final limitBps = getEffectiveSpeedLimitBps(item);
         if (limitBps > 0) {
-          final targetMs = ((received - lastBytes) / limitBps * 1000).round();
-          final elapsedSlice = sw.elapsedMilliseconds - lastNotifyMs;
-          if (targetMs > elapsedSlice) {
-            await Future<void>.delayed(Duration(milliseconds: (targetMs - elapsedSlice).clamp(1, 500)));
+          final delayMs = NdmFfi.speedLimitDelayMs(item.id, chunk.length, limitBps);
+          if (delayMs > 0) {
+            await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500)));
           }
         }
 
@@ -655,10 +671,9 @@ class NdmDownloadManager {
 
             final limitBps = getEffectiveSpeedLimitBps(item);
             if (limitBps > 0) {
-              final perThreadBps = (limitBps / threads).clamp(1024, limitBps);
-              final delayMs = (chunk.length / perThreadBps * 1000).round();
+              final delayMs = NdmFfi.speedLimitDelayMs(item.id, chunk.length, limitBps);
               if (delayMs > 0) {
-                await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 200)));
+                await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500)));
               }
             }
           }
@@ -1059,6 +1074,33 @@ class NdmDownloadManager {
   }
 
   void pauseDownload(int id) {
+    if (NdmFfi.isLoaded) {
+      final task = _tasks[id];
+      if (task == null) {
+        final cancelled = NdmFfi.schedulerCancel(id);
+        if (cancelled.result == 0) {
+          final item = _itemsById[id];
+          if (item != null) {
+            item.status = DownloadStatus.paused;
+            item.speedBps = 0;
+            item.speedLabel = 'Paused';
+            item.etaLabel = '—';
+            onUpdate();
+          }
+        }
+        final promoted = _itemsById[cancelled.promotedId];
+        if (promoted != null) _runDownload(promoted);
+        return;
+      }
+      task.cancelled = true;
+      task.deletePartOnCancel = NdmStorage.deletePartialOnCancel;
+      for (final c in task.clients) {
+        try {
+          c.close(force: true);
+        } catch (_) {}
+      }
+      return;
+    }
     _pendingQueue.removeWhere((e) => e.id == id);
     final task = _tasks[id];
     if (task == null) return;
@@ -1073,6 +1115,16 @@ class NdmDownloadManager {
 
   void pauseAll() {
     _pendingQueue.clear();
+    if (NdmFfi.isLoaded) {
+      NdmFfi.schedulerClearPending();
+      for (final item in _itemsById.values.where((d) => d.status == DownloadStatus.queued)) {
+        item.status = DownloadStatus.paused;
+        item.speedBps = 0;
+        item.speedLabel = 'Paused';
+        item.etaLabel = '—';
+      }
+      onUpdate();
+    }
     for (final id in _tasks.keys.toList()) {
       pauseDownload(id);
     }

@@ -2,11 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <fcntl.h>
+#include <mutex>
 #include <regex>
 #include <string>
 #include <sys/stat.h>
@@ -358,6 +361,8 @@ NDM_API int32_t ndm_atomic_write_file(
     size_t content_len
 ) {
     if (!dest_path || (!content && content_len > 0)) return -1;
+    static std::mutex write_mutex;
+    std::lock_guard<std::mutex> lock(write_mutex);
     std::string tmp_path = std::string(dest_path) + ".tmp";
     int fd = ::open(tmp_path.c_str(), O_CREAT | O_WRONLY | O_TRUNC, 0644);
     if (fd < 0) return -2;
@@ -379,6 +384,57 @@ NDM_API int32_t ndm_atomic_write_file(
         return -4;
     }
     return 0;
+}
+
+NDM_API int64_t ndm_read_file(
+    const char* file_path,
+    uint8_t* out_content,
+    size_t out_capacity
+) {
+    if (!file_path || file_path[0] == '\0') return -1;
+
+    std::ifstream in(file_path, std::ios::binary | std::ios::ate);
+    if (!in.is_open()) return -2;
+    const std::streamoff size = in.tellg();
+    constexpr std::streamoff kMaxReadBytes = 64LL * 1024LL * 1024LL;
+    if (size < 0 || size > kMaxReadBytes) return -3;
+    if (!out_content && out_capacity == 0) return static_cast<int64_t>(size);
+    if (!out_content || static_cast<uint64_t>(size) > out_capacity) return -4;
+
+    in.seekg(0, std::ios::beg);
+    if (size > 0) {
+        in.read(reinterpret_cast<char*>(out_content), static_cast<std::streamsize>(size));
+        if (!in || in.gcount() != size) return -5;
+    }
+    return static_cast<int64_t>(size);
+}
+
+NDM_API int32_t ndm_append_file(
+    const char* file_path,
+    const uint8_t* content,
+    size_t content_len
+) {
+    if (!file_path || file_path[0] == '\0' || (!content && content_len > 0)) return -1;
+    const int fd = ::open(file_path, O_CREAT | O_WRONLY | O_APPEND, 0644);
+    if (fd < 0) return -2;
+    size_t written = 0;
+    while (written < content_len) {
+        const ssize_t count = ::write(fd, content + written, content_len - written);
+        if (count <= 0) {
+            ::close(fd);
+            return -3;
+        }
+        written += static_cast<size_t>(count);
+    }
+    const bool flushed = ::fsync(fd) == 0;
+    ::close(fd);
+    return flushed ? 0 : -4;
+}
+
+NDM_API int32_t ndm_delete_file(const char* file_path) {
+    if (!file_path || file_path[0] == '\0') return -1;
+    if (::unlink(file_path) == 0 || errno == ENOENT) return 0;
+    return -2;
 }
 
 NDM_API int32_t ndm_file_exists_on_disk(const char* file_path) {

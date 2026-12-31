@@ -9,6 +9,7 @@ add_library(ndm_engine SHARED
     src/aes128.cpp
     src/core_utils.cpp
     src/crypto_hash.cpp
+    src/download_scheduler.cpp
     src/hls_parser.cpp
     src/ndm_engine.cpp
     src/og_parity.cpp

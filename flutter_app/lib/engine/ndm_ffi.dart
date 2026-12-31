@@ -323,6 +323,53 @@ typedef _AtomicWriteDart = int Function(
   int contentLen,
 );
 
+typedef _ReadFileC = ffi.Int64 Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> outContent,
+  ffi.Size outCapacity,
+);
+typedef _ReadFileDart = int Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> outContent,
+  int outCapacity,
+);
+
+typedef _AppendFileC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> content,
+  ffi.Size contentLen,
+);
+typedef _AppendFileDart = int Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> content,
+  int contentLen,
+);
+typedef _DeleteFileC = ffi.Int32 Function(ffi.Pointer<Utf8> filePath);
+typedef _DeleteFileDart = int Function(ffi.Pointer<Utf8> filePath);
+typedef _SchedulerStartC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 maxActive);
+typedef _SchedulerStartDart = int Function(int id, int maxActive);
+typedef _SchedulerFinishC = ffi.Int64 Function(ffi.Int64 id);
+typedef _SchedulerFinishDart = int Function(int id);
+typedef _SchedulerCancelC = ffi.Int32 Function(
+  ffi.Int64 id,
+  ffi.Pointer<ffi.Int64> promotedId,
+);
+typedef _SchedulerCancelDart = int Function(int id, ffi.Pointer<ffi.Int64> promotedId);
+typedef _SchedulerActiveC = ffi.Int32 Function(ffi.Int64 id);
+typedef _SchedulerActiveDart = int Function(int id);
+typedef _SchedulerCountC = ffi.Int32 Function();
+typedef _SchedulerCountDart = int Function();
+typedef _SpeedLimitC = ffi.Int32 Function(ffi.Int64 id, ffi.Int64 chunkBytes, ffi.Int64 limitBps);
+typedef _SpeedLimitDart = int Function(int id, int chunkBytes, int limitBps);
+typedef _SpeedLimitResetC = ffi.Void Function(ffi.Int64 id);
+typedef _SpeedLimitResetDart = void Function(int id);
+typedef _RetryNextC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 maxRetries);
+typedef _RetryNextDart = int Function(int id, int maxRetries);
+typedef _RetryResetC = ffi.Void Function(ffi.Int64 id);
+typedef _RetryResetDart = void Function(int id);
+typedef _EffectiveLimitC = ffi.Int64 Function(ffi.Int32 itemLimitKb, ffi.Int32 globalLimitKb);
+typedef _EffectiveLimitDart = int Function(int itemLimitKb, int globalLimitKb);
+
 typedef _KeepAliveC = ffi.Int32 Function(
   ffi.Int32 activeDownloads,
   ffi.Int32 mergingCount,
@@ -450,6 +497,20 @@ class NdmFfi {
   static _YtDlpFallbackDart? _fnYtDlpFallback;
   static _PreallocDart? _fnPrealloc;
   static _AtomicWriteDart? _fnAtomicWrite;
+  static _ReadFileDart? _fnReadFile;
+  static _AppendFileDart? _fnAppendFile;
+  static _DeleteFileDart? _fnDeleteFile;
+  static _SchedulerStartDart? _fnSchedulerStart;
+  static _SchedulerFinishDart? _fnSchedulerFinish;
+  static _SchedulerCancelDart? _fnSchedulerCancel;
+  static _SchedulerActiveDart? _fnSchedulerActive;
+  static _SchedulerCountDart? _fnSchedulerCount;
+  static _SchedulerCountDart? _fnSchedulerClearPending;
+  static _SpeedLimitDart? _fnSpeedLimit;
+  static _SpeedLimitResetDart? _fnSpeedLimitReset;
+  static _RetryNextDart? _fnRetryNext;
+  static _RetryResetDart? _fnRetryReset;
+  static _EffectiveLimitDart? _fnEffectiveLimit;
   static _AdBlockDart? _fnFileExists;
   static _KeepAliveDart? _fnKeepAlive;
   static _StrToStrDart? _fnFaviconUrl;
@@ -578,6 +639,48 @@ class NdmFfi {
             .asFunction();
         _fnAtomicWrite = _lib!
             .lookup<ffi.NativeFunction<_AtomicWriteC>>('ndm_atomic_write_file')
+            .asFunction();
+        _fnReadFile = _lib!
+            .lookup<ffi.NativeFunction<_ReadFileC>>('ndm_read_file')
+            .asFunction();
+        _fnAppendFile = _lib!
+            .lookup<ffi.NativeFunction<_AppendFileC>>('ndm_append_file')
+            .asFunction();
+        _fnDeleteFile = _lib!
+            .lookup<ffi.NativeFunction<_DeleteFileC>>('ndm_delete_file')
+            .asFunction();
+        _fnSchedulerStart = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerStartC>>('ndm_scheduler_start')
+            .asFunction();
+        _fnSchedulerFinish = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerFinishC>>('ndm_scheduler_finish')
+            .asFunction();
+        _fnSchedulerCancel = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerCancelC>>('ndm_scheduler_cancel')
+            .asFunction();
+        _fnSchedulerActive = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerActiveC>>('ndm_scheduler_is_active')
+            .asFunction();
+        _fnSchedulerCount = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerCountC>>('ndm_scheduler_active_count')
+            .asFunction();
+        _fnSchedulerClearPending = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerCountC>>('ndm_scheduler_clear_pending')
+            .asFunction();
+        _fnSpeedLimit = _lib!
+            .lookup<ffi.NativeFunction<_SpeedLimitC>>('ndm_speed_limit_delay_ms')
+            .asFunction();
+        _fnSpeedLimitReset = _lib!
+            .lookup<ffi.NativeFunction<_SpeedLimitResetC>>('ndm_speed_limit_reset')
+            .asFunction();
+        _fnRetryNext = _lib!
+            .lookup<ffi.NativeFunction<_RetryNextC>>('ndm_retry_next_delay_ms')
+            .asFunction();
+        _fnRetryReset = _lib!
+            .lookup<ffi.NativeFunction<_RetryResetC>>('ndm_retry_reset')
+            .asFunction();
+        _fnEffectiveLimit = _lib!
+            .lookup<ffi.NativeFunction<_EffectiveLimitC>>('ndm_effective_speed_limit_bps')
             .asFunction();
         _fnFileExists = _lib!
             .lookup<ffi.NativeFunction<_AdBlockC>>('ndm_file_exists_on_disk')
@@ -1387,6 +1490,134 @@ class NdmFfi {
       calloc.free(pPath);
       calloc.free(pData);
     }
+  }
+
+  /// Reads a file through the native engine. Returns null when unavailable or
+  /// when the file cannot be read.
+  static List<int>? readFileBytes(String filePath) {
+    _ensureLoaded();
+    final fn = _fnReadFile;
+    if (fn == null) {
+      try {
+        return File(filePath).readAsBytesSync();
+      } catch (_) {
+        return null;
+      }
+    }
+    final pPath = filePath.toNativeUtf8();
+    try {
+      final required = fn(pPath, ffi.Pointer<ffi.Uint8>.fromAddress(0), 0);
+      if (required < 0 || required > 64 * 1024 * 1024) return null;
+      final buffer = calloc<ffi.Uint8>(required == 0 ? 1 : required);
+      try {
+        final read = fn(pPath, buffer, required);
+        if (read < 0 || read != required) return null;
+        return buffer.asTypedList(read).toList(growable: false);
+      } finally {
+        calloc.free(buffer);
+      }
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  static bool appendFileBytes(String filePath, List<int> bytes) {
+    _ensureLoaded();
+    final fn = _fnAppendFile;
+    if (fn == null) return false;
+    final pPath = filePath.toNativeUtf8();
+    final pData = calloc<ffi.Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    try {
+      for (var i = 0; i < bytes.length; i++) {
+        pData[i] = bytes[i];
+      }
+      return fn(pPath, pData, bytes.length) == 0;
+    } finally {
+      calloc.free(pPath);
+      calloc.free(pData);
+    }
+  }
+
+  static bool deleteFile(String filePath) {
+    _ensureLoaded();
+    final fn = _fnDeleteFile;
+    if (fn == null) return false;
+    final pPath = filePath.toNativeUtf8();
+    try {
+      return fn(pPath) == 0;
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  static int schedulerStart(int id, int maxActive) {
+    _ensureLoaded();
+    return _fnSchedulerStart?.call(id, maxActive) ?? -1;
+  }
+
+  static int schedulerFinish(int id) {
+    _ensureLoaded();
+    return _fnSchedulerFinish?.call(id) ?? -1;
+  }
+
+  static ({int result, int promotedId}) schedulerCancel(int id) {
+    _ensureLoaded();
+    final fn = _fnSchedulerCancel;
+    if (fn == null) return (result: -1, promotedId: -1);
+    final promoted = calloc<ffi.Int64>();
+    try {
+      final result = fn(id, promoted);
+      return (result: result, promotedId: promoted.value);
+    } finally {
+      calloc.free(promoted);
+    }
+  }
+
+  static bool schedulerIsActive(int id) {
+    _ensureLoaded();
+    return _fnSchedulerActive?.call(id) == 1;
+  }
+
+  static int get schedulerActiveCount {
+    _ensureLoaded();
+    return _fnSchedulerCount?.call() ?? 0;
+  }
+
+  static int schedulerClearPending() {
+    _ensureLoaded();
+    return _fnSchedulerClearPending?.call() ?? 0;
+  }
+
+  static int speedLimitDelayMs(int id, int chunkBytes, int limitBps) {
+    _ensureLoaded();
+    return _fnSpeedLimit?.call(id, chunkBytes, limitBps) ?? 0;
+  }
+
+  static void speedLimitReset(int id) {
+    _ensureLoaded();
+    _fnSpeedLimitReset?.call(id);
+  }
+
+  static int retryNextDelayMs(int id, int maxRetries) {
+    _ensureLoaded();
+    return _fnRetryNext?.call(id, maxRetries) ?? -1;
+  }
+
+  static void retryReset(int id) {
+    _ensureLoaded();
+    _fnRetryReset?.call(id);
+  }
+
+  static int effectiveSpeedLimitBps(int itemLimitKb, int globalLimitKb) {
+    _ensureLoaded();
+    final fn = _fnEffectiveLimit;
+    if (fn != null) return fn(itemLimitKb, globalLimitKb);
+    final item = itemLimitKb > 0 ? itemLimitKb : 0;
+    final global = globalLimitKb > 0 ? globalLimitKb : 0;
+    final effective = item > 0 && global > 0
+        ? (item < global ? item : global)
+        : (item > 0 ? item : global);
+    return effective * 1024;
   }
 
   /// Fast POSIX stat() check for OG RemovedDownloadsFromDiskTracker.kt.
