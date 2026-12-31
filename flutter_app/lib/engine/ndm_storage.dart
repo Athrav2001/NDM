@@ -86,6 +86,87 @@ class NdmStorage {
     await _prefs?.setInt(_kDefaultThreads, threads.clamp(1, 32));
   }
 
+  static bool getBoolSetting(String key, bool fallback) => _prefs?.getBool(key) ?? fallback;
+  static Future<void> setBoolSetting(String key, bool value) async {
+    await _prefs?.setBool(key, value);
+  }
+
+  static double getDoubleSetting(String key, double fallback) =>
+      _prefs?.getDouble(key) ?? fallback;
+  static Future<void> setDoubleSetting(String key, double value) async {
+    await _prefs?.setDouble(key, value);
+  }
+
+  static String getStringSetting(String key, String fallback) =>
+      _prefs?.getString(key) ?? fallback;
+  static Future<void> setStringSetting(String key, String value) async {
+    await _prefs?.setString(key, value);
+  }
+
+  static bool get browserAdBlock => _prefs?.getBool('ndm_browser_adblock') ?? true;
+  static Future<void> setBrowserAdBlock(bool v) async {
+    await _prefs?.setBool('ndm_browser_adblock', v);
+  }
+
+  static String get userAgentPreset => _prefs?.getString('ndm_user_agent') ?? 'Android';
+  static Future<void> setUserAgentPreset(String v) async {
+    await _prefs?.setString('ndm_user_agent', v);
+  }
+
+  static List<DemoBookmark> loadBookmarks() {
+    final raw = _prefs?.getString('ndm_bookmarks_json');
+    if (raw == null || raw.isEmpty) return buildInitialBookmarks();
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) {
+        final m = e as Map<String, dynamic>;
+        return DemoBookmark(
+          title: m['title'] as String? ?? 'Bookmark',
+          url: m['url'] as String? ?? '',
+        );
+      }).toList();
+    } catch (_) {
+      return buildInitialBookmarks();
+    }
+  }
+
+  static Future<void> saveBookmarks(List<DemoBookmark> items) async {
+    await _prefs?.setString(
+      'ndm_bookmarks_json',
+      jsonEncode(items.map((b) => {'title': b.title, 'url': b.url}).toList()),
+    );
+  }
+
+  static List<DemoHistoryEntry> loadHistory() {
+    final raw = _prefs?.getString('ndm_history_json');
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((e) {
+        final m = e as Map<String, dynamic>;
+        return DemoHistoryEntry(
+          title: m['title'] as String? ?? '',
+          url: m['url'] as String? ?? '',
+          timeLabel: m['timeLabel'] as String? ?? '',
+        );
+      }).toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> saveHistory(List<DemoHistoryEntry> items) async {
+    await _prefs?.setString(
+      'ndm_history_json',
+      jsonEncode(
+        items
+            .take(100)
+            .map((h) => {'title': h.title, 'url': h.url, 'timeLabel': h.timeLabel})
+            .toList(),
+      ),
+    );
+  }
+
   static NeoThemePreset _parsePreset(String? raw) {
     for (final p in NeoThemePreset.values) {
       if (p.name == raw) return p;

@@ -3,9 +3,13 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+import '../engine/ndm_ffi.dart';
+import '../engine/ndm_storage.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
+import 'adblock_screen.dart';
 
 class BrowserScreen extends StatefulWidget {
   final void Function(DemoGrabbedMedia media) onDownloadGrabbed;
@@ -27,19 +31,29 @@ class BrowserScreen extends StatefulWidget {
 
 class _BrowserScreenState extends State<BrowserScreen> {
   final _urlCtrl = TextEditingController();
-  bool _adBlockEnabled = true;
-  String _userAgent = 'Android';
+  late bool _adBlockEnabled;
+  late String _userAgent;
   bool _isLoading = false;
   double _loadProgress = 0.0;
+  late final WebViewController _webCtrl;
+  final List<DemoGrabbedMedia> _grabbedMedia = [];
 
   final List<DemoBrowserTab> _tabs = [
     DemoBrowserTab(id: 1, title: 'NDM Browser Home', url: ''),
-    DemoBrowserTab(id: 2, title: 'Big Buck Bunny 4K', url: 'https://archive.org/details/BigBuckBunny'),
   ];
   int _activeTabIndex = 0;
 
-  final List<DemoBookmark> _bookmarks = buildInitialBookmarks();
-  final List<DemoHistoryEntry> _history = buildInitialHistory().toList();
+  late final List<DemoBookmark> _bookmarks;
+  late final List<DemoHistoryEntry> _history;
+
+  static const Map<String, String> _uaStrings = {
+    'Android':
+        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+    'iPhone':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    'Desktop':
+        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+  };
 
   static const List<({String name, String url, IconData icon})> _quickAccess = [
     (name: 'YouTube', url: 'https://youtube.com', icon: Icons.play_circle_outline_rounded),
@@ -53,6 +67,141 @@ class _BrowserScreenState extends State<BrowserScreen> {
   ];
 
   DemoBrowserTab get _activeTab => _tabs[_activeTabIndex.clamp(0, _tabs.length - 1)];
+
+  @override
+  void initState() {
+    super.initState();
+    _adBlockEnabled = NdmStorage.browserAdBlock;
+    _userAgent = NdmStorage.userAgentPreset;
+    _bookmarks = NdmStorage.loadBookmarks();
+    _history = NdmStorage.loadHistory();
+    if (NdmFfi.adBlockRuleCount == 0) {
+      NdmFfi.loadAdBlockRules(kStarterAdBlockRules);
+    }
+
+    _webCtrl = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.unrestricted)
+      ..setUserAgent(_uaStrings[_userAgent] ?? _uaStrings['Android'])
+      ..addJavaScriptChannel(
+        'NdmSniffer',
+        onMessageReceived: (JavaScriptMessage msg) {
+          _recordSniffedUrl(msg.message);
+        },
+      )
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onProgress: (int progress) {
+            if (!mounted) return;
+            setState(() {
+              _loadProgress = progress / 100.0;
+              _isLoading = progress < 100;
+            });
+          },
+          onPageStarted: (String url) {
+            if (!mounted) return;
+            setState(() {
+              _isLoading = true;
+              _activeTab.url = url;
+              _urlCtrl.text = url;
+            });
+          },
+          onPageFinished: (String url) async {
+            if (!mounted) return;
+            final title = await _webCtrl.getTitle();
+            if (!mounted) return;
+            setState(() {
+              _isLoading = false;
+              _activeTab.url = url;
+              if (title != null && title.isNotEmpty) {
+                _activeTab.title = title;
+              }
+              _urlCtrl.text = url;
+            });
+            _sniffPageMedia();
+          },
+          onNavigationRequest: (NavigationRequest request) {
+            final url = request.url;
+            if (_adBlockEnabled && NdmFfi.shouldBlockUrl(url)) {
+              return NavigationDecision.prevent;
+            }
+            if (_looksLikeDirectMedia(url)) {
+              _recordSniffedUrl(url);
+            }
+            return NavigationDecision.navigate;
+          },
+        ),
+      );
+  }
+
+  bool _looksLikeDirectMedia(String url) {
+    final lower = url.toLowerCase().split('?').first;
+    const exts = [
+      '.mp4', '.mkv', '.webm', '.mov', '.m3u8', '.mpd',
+      '.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg',
+      '.zip', '.rar', '.7z', '.apk', '.pdf',
+    ];
+    return exts.any(lower.endsWith);
+  }
+
+  void _recordSniffedUrl(String rawUrl) {
+    final url = rawUrl.trim();
+    if (url.isEmpty || !url.startsWith('http')) return;
+    if (_grabbedMedia.any((m) => m.url == url)) return;
+    final lower = url.toLowerCase().split('?').first;
+    final isHls = lower.endsWith('.m3u8') || lower.endsWith('.mpd');
+    final isAudio = ['.mp3', '.m4a', '.aac', '.flac', '.wav', '.ogg'].any(lower.endsWith);
+    final isFile = ['.zip', '.rar', '.7z', '.apk', '.pdf'].any(lower.endsWith);
+    final ext = lower.contains('.') ? lower.split('.').last.toUpperCase() : 'FILE';
+    final namePart = url.split('/').last.split('?').first;
+    final title = namePart.isNotEmpty ? namePart : 'media_${_grabbedMedia.length + 1}';
+
+    if (!mounted) return;
+    setState(() {
+      _grabbedMedia.insert(
+        0,
+        DemoGrabbedMedia(
+          title: title,
+          group: isHls
+              ? 'Streams'
+              : (isAudio ? 'Audio' : (isFile ? 'Files' : 'Video')),
+          format: isHls ? 'HLS' : ext,
+          quality: isHls ? 'Adaptive' : (isAudio ? 'Audio' : 'Direct'),
+          codec: 'Sniffed',
+          sizeBytes: 0,
+          sizeLabel: 'Detected',
+          source: 'SNIFFED',
+          url: url,
+          hasVideo: !isAudio && !isFile,
+          hasAudio: !isFile,
+          autoMerge: isHls,
+        ),
+      );
+    });
+  }
+
+  Future<void> _sniffPageMedia() async {
+    const js = r'''
+      (function() {
+        var re = /\.(mp4|mkv|webm|mov|m3u8|mpd|mp3|m4a|flac|wav|zip|rar|apk|pdf)(\?|$)/i;
+        var seen = {};
+        function send(u) {
+          if (u && /^https?:\/\//i.test(u) && re.test(u) && !seen[u]) {
+            seen[u] = true;
+            if (window.NdmSniffer) window.NdmSniffer.postMessage(u);
+          }
+        }
+        document.querySelectorAll('video, audio, source').forEach(function(el) {
+          send(el.currentSrc || el.src);
+        });
+        document.querySelectorAll('a[href]').forEach(function(a) {
+          send(a.href);
+        });
+      })();
+    ''';
+    try {
+      await _webCtrl.runJavaScript(js);
+    } catch (_) {}
+  }
 
   @override
   void dispose() {
@@ -74,32 +223,25 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _activeTab.title = Uri.tryParse(target)?.host ?? trimmed;
       _urlCtrl.text = target;
       _isLoading = true;
-      _loadProgress = 0.25;
+      _loadProgress = 0.15;
       _history.insert(
         0,
         DemoHistoryEntry(title: _activeTab.title, url: target, timeLabel: 'Just now'),
       );
     });
-
-    Timer(const Duration(milliseconds: 350), () {
-      if (!mounted) return;
-      setState(() => _loadProgress = 0.8);
-    });
-    Timer(const Duration(milliseconds: 700), () {
-      if (!mounted) return;
-      setState(() {
-        _isLoading = false;
-        _loadProgress = 1.0;
-      });
-    });
+    NdmStorage.saveHistory(_history);
+    _webCtrl.loadRequest(Uri.parse(target));
   }
 
   void _openGrabberSheet() {
+    final displayList = _grabbedMedia.isNotEmpty ? _grabbedMedia : kDemoGrabbedMedia;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _GrabberSheet(
+        mediaList: displayList,
+        onRescan: _sniffPageMedia,
         onDownloadOne: widget.onDownloadGrabbed,
         onDownloadBulk: widget.onDownloadBulk,
       ),
@@ -849,6 +991,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   subtitle: Text(preset.desc, style: TextStyle(color: p.textSecondary, fontSize: 12)),
                   onTap: () {
                     setState(() => _userAgent = preset.name);
+                    NdmStorage.setUserAgentPreset(preset.name);
+                    _webCtrl.setUserAgent(_uaStrings[preset.name] ?? _uaStrings['Android']);
+                    if (_activeTab.url.isNotEmpty) {
+                      _webCtrl.reload();
+                    }
                     Navigator.pop(ctx);
                   },
                 );
@@ -918,6 +1065,18 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   widget.onOpenAdBlock();
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.open_in_new_rounded, color: p.textSecondary),
+                title: const Text('Popup Window Settings'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openPopupRequestSheet(
+                    _activeTab.url.isNotEmpty
+                        ? _activeTab.url
+                        : 'https://popup.example.com',
+                  );
                 },
               ),
             ],
@@ -1129,61 +1288,20 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Widget _buildWebPreview(NeoPalette p) {
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: NeoCard(
-          borderRadius: NeoRadii.card,
-          padding: const EdgeInsets.all(22),
-          onLongPress: () => _openLinkContextMenu(_activeTab.url, title: _activeTab.title),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(Icons.language_rounded, color: p.accentBright, size: 42),
-              const SizedBox(height: 12),
-              Text(
-                _activeTab.title,
-                style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                _activeTab.url,
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textSecondary, fontSize: 12),
-              ),
-              const SizedBox(height: 16),
-              NeoBadge(
-                label: 'UI PREVIEW · ${kDemoGrabbedMedia.length} MEDIA DETECTED',
-                color: p.statusCompleted,
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                onPressed: _openGrabberSheet,
-                icon: const Icon(Icons.video_collection_rounded),
-                label: const Text('Open Grabber Sheet'),
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  TextButton.icon(
-                    onPressed: () => _openLinkContextMenu(_activeTab.url, title: _activeTab.title),
-                    icon: const Icon(Icons.touch_app_outlined, size: 16),
-                    label: const Text('Link Menu'),
-                  ),
-                  TextButton.icon(
-                    onPressed: () => _openPopupRequestSheet('https://popup.example.com/player'),
-                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
-                    label: const Text('Popup Prompt'),
-                  ),
-                ],
-              ),
-            ],
+    return Stack(
+      children: [
+        WebViewWidget(controller: _webCtrl),
+        if (_isLoading)
+          Align(
+            alignment: Alignment.topCenter,
+            child: LinearProgressIndicator(
+              value: _loadProgress,
+              minHeight: 3,
+              backgroundColor: Colors.transparent,
+              color: p.accent,
+            ),
           ),
-        ),
-      ),
+      ],
     );
   }
 
@@ -1300,7 +1418,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       tooltip: 'Grabber',
                       onPressed: _openGrabberSheet,
                       icon: Badge(
-                        label: Text('${kDemoGrabbedMedia.length}'),
+                        label: Text('${_grabbedMedia.length}'),
                         backgroundColor: p.accent,
                         child: Icon(Icons.video_collection_outlined, color: p.accentBright),
                       ),
@@ -1323,10 +1441,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
 }
 
 class _GrabberSheet extends StatefulWidget {
+  final List<DemoGrabbedMedia> mediaList;
+  final Future<void> Function() onRescan;
   final void Function(DemoGrabbedMedia media) onDownloadOne;
   final void Function(List<DemoGrabbedMedia> list) onDownloadBulk;
 
   const _GrabberSheet({
+    required this.mediaList,
+    required this.onRescan,
     required this.onDownloadOne,
     required this.onDownloadBulk,
   });
@@ -1343,7 +1465,7 @@ class _GrabberSheetState extends State<_GrabberSheet> {
   final Set<String> _selectedUrls = {};
 
   List<DemoGrabbedMedia> get _items {
-    return kDemoGrabbedMedia.where((m) {
+    return widget.mediaList.where((m) {
       if (_hideVideoOnly && m.hasVideo && !m.hasAudio) return false;
       if (_filter == 'All') return true;
       return m.group == _filter;
@@ -1352,6 +1474,7 @@ class _GrabberSheetState extends State<_GrabberSheet> {
 
   void _triggerYtDlp() {
     setState(() => _ytState = 'starting');
+    widget.onRescan();
     Timer(const Duration(milliseconds: 600), () {
       if (!mounted) return;
       setState(() => _ytState = 'extracting');
@@ -1437,7 +1560,7 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                     switch (_ytState) {
                       'starting' => 'Starting yt-dlp…',
                       'extracting' => 'Extracting formats…',
-                      'done' => 'Found ${kDemoGrabbedMedia.length} formats',
+                      'done' => 'Found ${widget.mediaList.length} formats',
                       _ => 'Extract with yt-dlp (demo)',
                     },
                     style: TextStyle(

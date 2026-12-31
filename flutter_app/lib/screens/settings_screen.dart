@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import '../engine/ndm_android_bridge.dart';
+import '../engine/ndm_storage.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
 import '../widgets/neo_card.dart';
@@ -32,28 +34,54 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  String _defaultFolder = '/storage/emulated/0/Download/NDM';
-  bool _useCategoryByDefault = true;
-  bool _autoStartOnBoot = true;
-  bool _autoShowProgressSheet = true;
-  bool _showFinishWindow = true;
-  double _speedLimitKb = 0;
-  double _defaultThreads = 8;
-  double _maxConcurrent = 3;
-  double _maxRetries = 5;
-  bool _dynamicPartDownload = true;
-  bool _adBlockAutoUpdate = true;
+  late String _defaultFolder;
+  late bool _useCategoryByDefault;
+  late bool _autoStartOnBoot;
+  late bool _autoShowProgressSheet;
+  late bool _showFinishWindow;
+  late double _speedLimitKb;
+  late double _defaultThreads;
+  late double _maxConcurrent;
+  late double _maxRetries;
+  late bool _dynamicPartDownload;
+  late bool _adBlockAutoUpdate;
   ProxyConfigResult _proxyConfig = const ProxyConfigResult(mode: 'Direct');
-  bool _browserAdBlock = true;
-  String _userAgent = 'Android';
-  bool _ignoreSsl = false;
-  bool _useServerLastModified = true;
-  bool _trackDeletedFiles = true;
-  bool _appendPartExtension = true;
-  bool _deletePartialOnCancel = true;
-  bool _sparseFileAllocation = true;
-  bool _browserIconInLauncher = true;
-  bool _batteryOptimizationIgnored = false;
+  late bool _browserAdBlock;
+  late String _userAgent;
+  late bool _ignoreSsl;
+  late bool _useServerLastModified;
+  late bool _trackDeletedFiles;
+  late bool _appendPartExtension;
+  late bool _deletePartialOnCancel;
+  late bool _sparseFileAllocation;
+  late bool _browserIconInLauncher;
+  late bool _batteryOptimizationIgnored;
+
+  @override
+  void initState() {
+    super.initState();
+    _defaultFolder = NdmStorage.defaultFolder;
+    _useCategoryByDefault = NdmStorage.getBoolSetting('ndm_use_cat', true);
+    _autoStartOnBoot = NdmStorage.getBoolSetting('ndm_autostart', true);
+    _autoShowProgressSheet = NdmStorage.getBoolSetting('ndm_auto_prog', true);
+    _showFinishWindow = NdmStorage.getBoolSetting('ndm_show_finish', true);
+    _speedLimitKb = NdmStorage.getDoubleSetting('ndm_speed_limit', 0);
+    _defaultThreads = NdmStorage.defaultThreads.toDouble();
+    _maxConcurrent = NdmStorage.getDoubleSetting('ndm_max_conc', 3);
+    _maxRetries = NdmStorage.getDoubleSetting('ndm_max_retries', 5);
+    _dynamicPartDownload = NdmStorage.getBoolSetting('ndm_dyn_parts', true);
+    _adBlockAutoUpdate = NdmStorage.getBoolSetting('ndm_adblock_auto', true);
+    _browserAdBlock = NdmStorage.browserAdBlock;
+    _userAgent = NdmStorage.userAgentPreset;
+    _ignoreSsl = NdmStorage.getBoolSetting('ndm_ignore_ssl', false);
+    _useServerLastModified = NdmStorage.getBoolSetting('ndm_last_mod', true);
+    _trackDeletedFiles = NdmStorage.getBoolSetting('ndm_track_del', true);
+    _appendPartExtension = NdmStorage.getBoolSetting('ndm_part_ext', true);
+    _deletePartialOnCancel = NdmStorage.getBoolSetting('ndm_del_part', true);
+    _sparseFileAllocation = NdmStorage.getBoolSetting('ndm_sparse', true);
+    _browserIconInLauncher = NdmStorage.getBoolSetting('ndm_browser_icon', true);
+    _batteryOptimizationIgnored = NdmStorage.getBoolSetting('ndm_battery_opt', false);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -150,6 +178,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   );
                   if (picked != null && mounted) {
                     setState(() => _defaultFolder = picked);
+                    NdmStorage.setDefaultFolder(picked);
                   }
                 },
               ),
@@ -167,40 +196,60 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Use category by default'),
                 value: _useCategoryByDefault,
-                onChanged: (v) => setState(() => _useCategoryByDefault = v),
+                onChanged: (v) {
+                  setState(() => _useCategoryByDefault = v);
+                  NdmStorage.setBoolSetting('ndm_use_cat', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Auto-start on boot'),
                 value: _autoStartOnBoot,
-                onChanged: (v) => setState(() => _autoStartOnBoot = v),
+                onChanged: (v) {
+                  setState(() => _autoStartOnBoot = v);
+                  NdmStorage.setBoolSetting('ndm_autostart', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Auto-show progress sheet'),
                 value: _autoShowProgressSheet,
-                onChanged: (v) => setState(() => _autoShowProgressSheet = v),
+                onChanged: (v) {
+                  setState(() => _autoShowProgressSheet = v);
+                  NdmStorage.setBoolSetting('ndm_auto_prog', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Show finish window'),
                 value: _showFinishWindow,
-                onChanged: (v) => setState(() => _showFinishWindow = v),
+                onChanged: (v) {
+                  setState(() => _showFinishWindow = v);
+                  NdmStorage.setBoolSetting('ndm_show_finish', v);
+                },
               ),
               const Divider(height: 1),
               const SizedBox(height: 8),
               _sliderRow(p, 'Speed Limit (KB/s)', _speedLimitKb, 0, 10240, 20,
-                  _speedLimitKb == 0 ? 'Unlimited' : '${_speedLimitKb.round()} KB/s',
-                  (v) => setState(() => _speedLimitKb = v)),
+                  _speedLimitKb == 0 ? 'Unlimited' : '${_speedLimitKb.round()} KB/s', (v) {
+                setState(() => _speedLimitKb = v);
+                NdmStorage.setDoubleSetting('ndm_speed_limit', v);
+              }),
               _sliderRow(p, 'Thread Count', _defaultThreads, 1, 32, 31,
-                  '${_defaultThreads.round()}x',
-                  (v) => setState(() => _defaultThreads = v)),
+                  '${_defaultThreads.round()}x', (v) {
+                setState(() => _defaultThreads = v);
+                NdmStorage.setDefaultThreads(v.round());
+              }),
               _sliderRow(p, 'Max Concurrent Downloads', _maxConcurrent, 0, 8, 8,
-                  _maxConcurrent == 0 ? 'Unlimited' : '${_maxConcurrent.round()}',
-                  (v) => setState(() => _maxConcurrent = v)),
+                  _maxConcurrent == 0 ? 'Unlimited' : '${_maxConcurrent.round()}', (v) {
+                setState(() => _maxConcurrent = v);
+                NdmStorage.setDoubleSetting('ndm_max_conc', v);
+              }),
               _sliderRow(p, 'Max Download Retries', _maxRetries, 0, 15, 15,
-                  '${_maxRetries.round()}',
-                  (v) => setState(() => _maxRetries = v)),
+                  '${_maxRetries.round()}', (v) {
+                setState(() => _maxRetries = v);
+                NdmStorage.setDoubleSetting('ndm_max_retries', v);
+              }),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Dynamic part splitting'),
@@ -229,13 +278,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('AdBlock auto-update'),
                 value: _adBlockAutoUpdate,
-                onChanged: (v) => setState(() => _adBlockAutoUpdate = v),
+                onChanged: (v) {
+                  setState(() => _adBlockAutoUpdate = v);
+                  NdmStorage.setBoolSetting('ndm_adblock_auto', v);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Browser AdBlock enabled'),
                 value: _browserAdBlock,
-                onChanged: (v) => setState(() => _browserAdBlock = v),
+                onChanged: (v) {
+                  setState(() => _browserAdBlock = v);
+                  NdmStorage.setBrowserAdBlock(v);
+                },
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
@@ -258,11 +313,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Default User Agent'),
                 trailing: Text(_userAgent, style: TextStyle(color: p.accentBright)),
-                onTap: () => setState(() {
-                  _userAgent = _userAgent == 'Android'
+                onTap: () {
+                  final next = _userAgent == 'Android'
                       ? 'iPhone'
                       : (_userAgent == 'iPhone' ? 'Desktop' : 'Android');
-                }),
+                  setState(() => _userAgent = next);
+                  NdmStorage.setUserAgentPreset(next);
+                },
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -325,7 +382,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ? 'Allowed to run unrestricted in background'
                     : 'Tap to exempt NDM from Doze limits'),
                 value: _batteryOptimizationIgnored,
-                onChanged: (v) => setState(() => _batteryOptimizationIgnored = v),
+                onChanged: (v) async {
+                  setState(() => _batteryOptimizationIgnored = v);
+                  await NdmStorage.setBoolSetting('ndm_battery_opt', v);
+                  if (v) {
+                    await NdmAndroidBridge.requestIgnoreBatteryOptimization();
+                  }
+                },
               ),
               if (widget.onOpenOnboarding != null) ...[
                 const Divider(height: 1),

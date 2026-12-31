@@ -1,7 +1,33 @@
 import 'package:flutter/material.dart';
+import '../engine/ndm_ffi.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
+
+const String kStarterAdBlockRules = '''
+||doubleclick.net^
+||googlesyndication.com^
+||googleadservices.com^
+||adservice.google.com^
+||pagead2.googlesyndication.com^
+||ads.youtube.com^
+||adnxs.com^
+||taboola.com^
+||outbrain.com^
+||popads.net^
+||popcash.net^
+||propellerads.com^
+||exoclick.com^
+||juicyads.com^
+||analytics.google.com^
+||mixpanel.com^
+||hotjar.com^
+||facebook.net^
+||ads.twitter.com^
+||ads.reddit.com^
+0.0.0.0 ads.example.com
+0.0.0.0 tracker.example.com
+''';
 
 class AdBlockScreen extends StatefulWidget {
   const AdBlockScreen({super.key});
@@ -17,6 +43,14 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
   String _lastUpdate = '1h ago';
   String? _statusBanner;
   String? _testResult;
+
+  @override
+  void initState() {
+    super.initState();
+    if (NdmFfi.adBlockRuleCount == 0) {
+      NdmFfi.loadAdBlockRules(kStarterAdBlockRules);
+    }
+  }
 
   @override
   void dispose() {
@@ -255,13 +289,13 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
               fillColor: p.surface,
               suffixIcon: TextButton(
                 onPressed: () {
-                  final u = _testCtrl.text.toLowerCase();
-                  final blocked = u.contains('ads.') ||
-                      u.contains('doubleclick') ||
-                      u.contains('tracker') ||
-                      u.contains('googlesyndication');
+                  final u = _testCtrl.text.trim();
+                  if (u.isEmpty) return;
+                  final blocked = NdmFfi.shouldBlockUrl(u);
                   setState(() {
-                    _testResult = blocked ? 'BLOCKED by filter rule' : 'ALLOWED';
+                    _testResult = blocked
+                        ? 'BLOCKED by C++20 filter engine'
+                        : 'ALLOWED (not in loaded rules)';
                   });
                 },
                 child: const Text('Test'),

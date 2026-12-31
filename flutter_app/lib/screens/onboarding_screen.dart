@@ -342,21 +342,26 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               height: 52,
               child: FilledButton(
                 style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                onPressed: () {
+                onPressed: () async {
+                  if (_storageDenied) {
+                    await NdmAndroidBridge.openAppSettings();
+                    return;
+                  }
+                  final granted = await NdmAndroidBridge.requestStoragePermission();
+                  if (!mounted) return;
                   setState(() {
-                    _storageGranted = true;
-                    _storageDenied = false;
-                    _permStep = _PermWizardStep.notifications;
+                    if (granted) {
+                      _storageGranted = true;
+                      _storageDenied = false;
+                      _permStep = _PermWizardStep.notifications;
+                    } else {
+                      _storageDenied = true;
+                    }
                   });
                 },
                 child: Text(_storageDenied ? 'Open Settings' : 'Grant Storage Access'),
               ),
             ),
-            if (!_storageDenied)
-              TextButton(
-                onPressed: () => setState(() => _storageDenied = true),
-                child: const Text('Simulate Deny'),
-              ),
           ],
         );
       case _PermWizardStep.notifications:
@@ -367,29 +372,29 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
               height: 52,
               child: FilledButton(
                 style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                onPressed: () {
+                onPressed: () async {
+                  if (_notifDenied) {
+                    await NdmAndroidBridge.openAppSettings();
+                    return;
+                  }
+                  final granted = await NdmAndroidBridge.requestNotificationPermission();
+                  if (!mounted) return;
                   setState(() {
-                    _notifGranted = true;
-                    _notifDenied = false;
-                    _permStep = _PermWizardStep.done;
+                    if (granted) {
+                      _notifGranted = true;
+                      _notifDenied = false;
+                      _permStep = _PermWizardStep.done;
+                    } else {
+                      _notifDenied = true;
+                    }
                   });
                 },
                 child: Text(_notifDenied ? 'Open Settings' : 'Allow Notifications'),
               ),
             ),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                if (!_notifDenied)
-                  TextButton(
-                    onPressed: () => setState(() => _notifDenied = true),
-                    child: const Text('Simulate Deny'),
-                  ),
-                TextButton(
-                  onPressed: () => setState(() => _permStep = _PermWizardStep.done),
-                  child: const Text('Skip'),
-                ),
-              ],
+            TextButton(
+              onPressed: () => setState(() => _permStep = _PermWizardStep.done),
+              child: const Text('Skip'),
             ),
           ],
         );
