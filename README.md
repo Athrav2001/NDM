@@ -1,39 +1,27 @@
-# Neo Downloader 2 (C++20)
+# NDM (`Neo-downloader-2`)
 
-Full **C++20** recreation of [Neo-downloader](https://github.com/Athrav2001/Neo-downloader) with an **Android NDK + CMake + JNI** architecture and Jetpack Compose Android UI.
+Clean **Flutter (Material 3) Story Studio UI** recreation of **Neo Downloader** — designed for **60–120 FPS smoothness** with full OG feature parity.
 
-## Architecture
+## Themes (AMOLED + Auto System Detection)
 
-- **`core/`** — Pure **C++20** static library (`neo_core`), zero heavy third-party native dependencies:
-  - **Multi-connection HTTP downloader** (`http_downloader.hpp/cpp`) with dynamic byte-range part splitting (`part_splitter.hpp/cpp`), ETag/Last-Modified resume validation, per-part retries, and POSIX `pwrite()` lock-free disk writes.
-  - **HLS (`.m3u8`) downloader** (`hls_parser.hpp/cpp`, `hls_downloader.hpp/cpp`) with master playlist variant selection, `#EXT-X-MAP` init segment handling, byte-range segments, concurrent segment fetching, and optional remux callback hook.
-  - **Speed throttling** (`speed_limiter.hpp/cpp`) — thread-safe token bucket with global + per-download limits and instant cooperative cancellation.
-  - **Queue Manager** (`queue_manager.hpp/cpp`) — named FIFO queues with configurable concurrency limits.
-  - **Reactive Monitor** (`download_monitor.hpp/cpp`) — sliding-window speed calculation, progress percentage, and ETA snapshots.
-  - **Transactional Persistence** (`storage.hpp/cpp`, `json.hpp/cpp`) — atomic write-to-temp-then-rename JSON storage for downloads, parts, and queues.
-  - **AdBlocker Engine** (`adblock_engine.hpp/cpp`) — fast domain lookup supporting hosts files and ABP/uBO `||domain^` / `@@||allow^` rules.
-  - **Update Checker & SHA-256** (`update_checker.hpp/cpp`, `sha256.hpp/cpp`) — pure C++20 FIPS 180-4 SHA-256 verifier and GitHub Releases JSON asset matcher.
-  - **Filename & URL Utilities** (`filename_util.hpp/cpp`) — RFC 5987 `Content-Disposition` decoder, sanitization, URL resolution, and MIME extension mapping.
-- **`tests/`** — CTest unit test suite verifying all core modules (`test_neo_core.cpp`).
-- **`android/`** — Android NDK app shell:
-  - `src/main/cpp/jni_bridge.cpp` — JNI bridge linking `neo_core` into `libneo_native.so`.
-  - `NativeHttpClient.kt` — `HttpURLConnection` transport called from C++20 for native Android TLS/SNI/proxy support.
-  - `MainActivity.kt` — Jetpack Compose UI with Downloads manager, Add URL dialog, Built-in Browser (with C++ AdBlock + media sniffing), and Settings.
-  - `DownloadService.kt` — Foreground service for background downloads.
+- **Violet Glass (Dark AMOLED — Default):** `#000000` background, `#111116` frosted glass cards, `#8B5CF6` / `#A78BFA` accents, stage colors (`DL`, `AUD`, `MUX`, `PAU`, `OK`, `ERR`).
+- **Minimal Mono (Dark AMOLED):** `#000000` background, `#121212` cards, crisp `#FFFFFF` Swiss monochrome.
+- **Daylight Light:** `#F5F6FA` background, `#FFFFFF` cards, `#6D28D9` accent.
+- **Auto Mode:** Automatically follows phone Dark / Light mode.
 
-## Building & Testing
+## Screens & Features (OG Parity)
 
-### C++20 Core Tests (Linux / CI)
+- **Onboarding & Permissions** (Welcome, Language, inline 3-theme grid, Notifications / Storage / Battery).
+- **Home (`NDM`):** Single header (`<N> active · <M> total`), Search pill swap, Sort sheet, Empty State, Long-press multi-select, **Active Now** circular-ring carousel (`DL`/`AUD`/`MUX`/`PAU`), **Library** cards, Floating frosted pill nav bar.
+- **Add Download Sheet:** Single URL, Batch pattern mode, thread count slider, queue picker.
+- **Download Detail Sheet:** `Info` | `Speed / Parts` | `On Done` segmented pill tabs, Resume Support row, SHA-256 verifier UI, Rename / Delete (with disk checkbox) / Error details copy dialog.
+- **Queues & Categories:** Queue list, new queue, concurrency, category tiles.
+- **In-App Browser + Grabber:** Story Studio bottom frosted pill chrome, custom Home (purple→orange emblem, 2x4 Quick Access, Bookmarks), Tabs, History, Edit Bookmark, User Agent Selector, **Grabber Sheet** (`All | Video | Audio | Streams | Files`, numeric sort, `yt-dlp` status card, Bulk Select).
+- **AdBlocker Manager:** Filter lists, active rule count, quick URL tester.
+- **Per-Host Settings:** Domain rules (threads, speed limit, User Agent, Ignore SSL).
+- **Settings (all 13 OG groups):** Theme, Language & UI Scale, Units, Notifications, Download Engine, Per-Host, AdBlock, Proxy, SSL, File Allocation, Browser Icon, Permissions.
+- **About & Credits:** Updater sheet, Libraries, Translators, Crash Reports.
 
-```bash
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DNEO_BUILD_TESTS=ON
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure -V
-```
+## CI Build (Manual Only · `arm64-v8a` Only)
 
-### Android APK (GitHub Actions)
-
-GitHub Actions automatically runs:
-- **`.github/workflows/cpp_tests.yml`** — builds & runs C++20 unit tests via CTest.
-- **`.github/workflows/android_build_debug.yml`** — builds `arm64-v8a`, `armeabi-v7a`, and `universal` debug APKs using NDK `27.2.12479018` and CMake `3.22.1`.
-- **`.github/workflows/android_build_release.yml`** — builds signed release APKs on `v*` tags using `NDM_KEYSTORE_*` secrets.
+GitHub Actions workflow `.github/workflows/flutter_debug_apk.yml` is **manual (`workflow_dispatch`) only** and builds a single **`NDM-arm64-v8a-debug.apk`** artifact — no automatic workflow runs on push.
