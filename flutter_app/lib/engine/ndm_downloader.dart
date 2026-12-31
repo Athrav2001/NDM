@@ -26,6 +26,7 @@ String formatBytes(int bytes) {
 class _ActiveTask {
   bool cancelled = false;
   bool deletePartOnCancel = false;
+  String? ytDlpProcessId;
   final List<HttpClient> clients = [];
 }
 
@@ -360,6 +361,11 @@ class NdmDownloadManager {
     try {
       while (!task.cancelled) {
         try {
+          if (item.useYtDlpFallback) {
+            final outFile = await _downloadWithYtDlpFallback(item, task);
+            await _finalizeCompleted(item, outFile, await outFile.length());
+            break;
+          }
           if (item.kind == 'HLS' || item.url.toLowerCase().contains('.m3u8')) {
             await _downloadHls(item, task);
           } else {
@@ -368,6 +374,19 @@ class NdmDownloadManager {
           break;
         } catch (e) {
           if (task.cancelled) break;
+          final httpStatus = _httpStatusFromError(e);
+          final parsedHost = Uri.tryParse(item.ytDlpPageUrl.isNotEmpty ? item.ytDlpPageUrl : item.url)?.host.toLowerCase() ?? '';
+          final isGoogleVideo = parsedHost == 'googlevideo.com' || parsedHost.endsWith('.googlevideo.com');
+          if (!item.useYtDlpFallback && item.ytDlpFormatId.isNotEmpty &&
+              ({401, 403, 404, 410}.contains(httpStatus) || isGoogleVideo)) {
+            try {
+              final outFile = await _downloadWithYtDlpFallback(item, task);
+              await _finalizeCompleted(item, outFile, await outFile.length());
+              break;
+            } catch (_) {
+              if (task.cancelled) break;
+            }
+          }
           final delayMs = NdmFfi.isLoaded
               ? NdmFfi.retryNextDelayMs(item.id, maxRetries)
               : NdmFfi.calcRetryDelayMs(attempt, maxRetries);
@@ -415,6 +434,65 @@ class NdmDownloadManager {
       }
       if (!NdmFfi.shouldKeepAliveService(activeDownloads: _tasks.length)) {
         NdmAndroidBridge.stopForegroundNotification();
+      }
+    }
+  }
+
+  int _httpStatusFromError(Object error) {
+    final match = RegExp(r'\b(401|403|404|410)\b').firstMatch(error.toString());
+    return match == null ? 0 : int.tryParse(match.group(1)!) ?? 0;
+  }
+
+  Future<File> _downloadWithYtDlpFallback(DemoDownload item, _ActiveTask task) async {
+    final pageUrl = item.ytDlpPageUrl.trim().isNotEmpty ? item.ytDlpPageUrl : item.url;
+    final formatIds = [item.ytDlpFormatId, item.ytDlpAudioFormatId]
+        .where((value) => value.trim().isNotEmpty)
+        .join('+');
+    final targetPath = NdmFfi.resolveDuplicatePath(item.folder, item.name, strategy: 0) ?? item.fullPath;
+    final target = File(targetPath);
+    final tempPath = '${target.path}.ndm-ytdlp-${item.id}';
+    final temp = File(tempPath);
+    final processId = 'ndm_ytdlp_${item.id}';
+    task.ytDlpProcessId = processId;
+    item.useYtDlpFallback = true;
+    item.status = DownloadStatus.downloading;
+    item.progress = 0;
+    item.speedBps = 0;
+    item.speedLabel = 'yt-dlp fallback…';
+    item.etaLabel = '—';
+    onUpdate();
+    try {
+      final savedPath = await NdmAndroidBridge.downloadWithYtDlp(
+        url: pageUrl,
+        outputPath: tempPath,
+        userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
+        headersRaw: item.headersRaw,
+        formatId: formatIds.isEmpty ? null : formatIds,
+        preferCookies: item.ytDlpUsedCookies,
+        processId: processId,
+        onProgress: (percent) {
+          if (task.cancelled) return;
+          item.progress = (percent / 100).clamp(0.0, 0.999);
+          item.speedLabel = 'yt-dlp ${percent.toStringAsFixed(0)}%';
+          onUpdate();
+        },
+      );
+      if (task.cancelled) throw const _DownloadCancelled();
+      if (savedPath == null || savedPath.isEmpty) {
+        throw Exception('yt-dlp fallback did not return an output file.');
+      }
+      final downloaded = File(savedPath);
+      if (!await downloaded.exists() || await downloaded.length() <= 0) {
+        throw Exception('yt-dlp finished without producing a file.');
+      }
+      if (await target.exists()) await target.delete();
+      await downloaded.rename(target.path);
+      item.name = target.uri.pathSegments.last;
+      return target;
+    } finally {
+      task.ytDlpProcessId = null;
+      if (await temp.exists()) {
+        try { await temp.delete(); } catch (_) {}
       }
     }
   }
@@ -508,23 +586,9 @@ class NdmDownloadManager {
       item.speedLabel = 'yt-dlp fallback…';
       item.speedBps = 0;
       onUpdate();
-      final outPath = NdmFfi.resolveDuplicatePath(item.folder, item.name, strategy: 0) ??
-          '${item.folder}/${item.name}';
-      final saved = await NdmAndroidBridge.downloadWithYtDlp(
-        url: item.url,
-        outputPath: outPath,
-        userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
-        processId: 'ndm_ytdlp_${item.id}',
-      );
-      if (saved != null && saved.isNotEmpty) {
-        final f = File(saved);
-        if (await f.exists()) {
-          item.name = f.uri.pathSegments.last;
-          await _finalizeCompleted(item, f, await f.length());
-          return;
-        }
-      }
-      throw Exception('yt-dlp fallback download failed.');
+      final f = await _downloadWithYtDlpFallback(item, task);
+      await _finalizeCompleted(item, f, await f.length());
+      return;
     }
 
     // OG FileChangedException resume validation via C++20
@@ -1344,6 +1408,8 @@ class NdmDownloadManager {
       }
       task.cancelled = true;
       NdmFfi.cancelHttpDownload(id);
+      final ytDlpProcessId = task.ytDlpProcessId;
+      if (ytDlpProcessId != null) NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);
       task.deletePartOnCancel = NdmStorage.deletePartialOnCancel;
       for (final c in task.clients) {
         try {
@@ -1356,6 +1422,8 @@ class NdmDownloadManager {
     final task = _tasks[id];
     if (task == null) return;
     task.cancelled = true;
+    final ytDlpProcessId = task.ytDlpProcessId;
+    if (ytDlpProcessId != null) NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);
     task.deletePartOnCancel = NdmStorage.deletePartialOnCancel;
     for (final c in task.clients) {
       try {

@@ -398,6 +398,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
               pairedAudioUrl: m['pairedAudioUrl'] as String? ?? '',
               pairedAudioExt: m['pairedAudioExt'] as String? ?? 'm4a',
               pairedAudioHeaders: m['pairedAudioHeaders'] as String? ?? '',
+              pageUrl: m['pageUrl'] as String? ?? pageUrl,
+              ytDlpFormatId: m['formatId'] as String? ?? '',
+              ytDlpAudioFormatId: m['pairedAudioFormatId'] as String? ?? '',
+              ytDlpUsedCookies: m['usedCookies'] as bool? ?? false,
             ),
           );
           added++;

@@ -276,16 +276,28 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "ytdlpCancelDownload" -> {
+                    val processId = call.argument<String>("processId") ?: "ndm_ytdlp_dl"
+                    YtDlpBridge.cancelDownload(processId)
+                    result.success(null)
+                }
+
                 "ytdlpDownload" -> {
                     val url = call.argument<String>("url") ?: ""
                     val outputPath = call.argument<String>("outputPath") ?: ""
                     val ua = call.argument<String>("userAgent")
+                    val headersRaw = call.argument<String>("headersRaw") ?: ""
+                    val formatId = call.argument<String>("formatId")
+                    val preferCookies = call.argument<Boolean>("preferCookies") ?: false
                     val processId = call.argument<String>("processId") ?: "ndm_ytdlp_dl"
                     YtDlpBridge.downloadToFileAsync(
                         context = this,
                         pageUrl = url,
                         outputPath = outputPath,
                         userAgent = ua,
+                        headersRaw = headersRaw,
+                        formatId = formatId,
+                        preferCookies = preferCookies,
                         processId = processId,
                         onProgress = { pct ->
                             runOnUiThread {

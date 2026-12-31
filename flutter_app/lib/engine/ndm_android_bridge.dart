@@ -6,6 +6,7 @@ class NdmAndroidBridge {
   NdmAndroidBridge._();
 
   static const MethodChannel _ch = MethodChannel('com.neo.ndm/android');
+  static final Map<String, void Function(double)> _ytDlpProgressHandlers = {};
 
   static void setEventHandler({
     void Function(String url)? onSharedUrl,
@@ -25,6 +26,14 @@ class NdmAndroidBridge {
           break;
         case 'onNotificationStopAll':
           onNotificationStopAll?.call();
+          break;
+        case 'onYtDlpProgress':
+          final data = Map<String, dynamic>.from(call.arguments as Map);
+          final processId = data['processId'] as String?;
+          final progress = (data['progress'] as num?)?.toDouble();
+          if (processId != null && progress != null) {
+            _ytDlpProgressHandlers[processId]?.call(progress);
+          }
           break;
       }
     });
@@ -211,16 +220,34 @@ class NdmAndroidBridge {
     required String url,
     required String outputPath,
     String? userAgent,
+    String headersRaw = '',
+    String? formatId,
+    bool preferCookies = false,
+    void Function(double progress)? onProgress,
     String processId = 'ndm_ytdlp_dl',
   }) async {
-    return await _ch.invokeMethod<String>(
-      'ytdlpDownload',
-      {
-        'url': url,
-        'outputPath': outputPath,
-        'userAgent': userAgent,
-        'processId': processId,
-      },
-    );
+    if (onProgress != null) _ytDlpProgressHandlers[processId] = onProgress;
+    try {
+      return await _ch.invokeMethod<String>(
+        'ytdlpDownload',
+        {
+          'url': url,
+          'outputPath': outputPath,
+          'userAgent': userAgent,
+          'headersRaw': headersRaw,
+          'formatId': formatId,
+          'preferCookies': preferCookies,
+          'processId': processId,
+        },
+      );
+    } finally {
+      _ytDlpProgressHandlers.remove(processId);
+    }
+  }
+
+  static Future<void> cancelYtDlpDownload(String processId) async {
+    try {
+      await _ch.invokeMethod<void>('ytdlpCancelDownload', {'processId': processId});
+    } catch (_) {}
   }
 }

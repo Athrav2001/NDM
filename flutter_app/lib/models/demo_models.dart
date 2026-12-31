@@ -118,6 +118,11 @@ class DemoDownload {
   String pairedAudioUrl;
   String pairedAudioExt;
   String pairedAudioHeaders;
+  String ytDlpPageUrl;
+  String ytDlpFormatId;
+  String ytDlpAudioFormatId;
+  bool ytDlpUsedCookies;
+  bool useYtDlpFallback;
 
   DemoDownload({
     required this.id,
@@ -159,6 +164,11 @@ class DemoDownload {
     this.pairedAudioUrl = '',
     this.pairedAudioExt = 'm4a',
     this.pairedAudioHeaders = '',
+    this.ytDlpPageUrl = '',
+    this.ytDlpFormatId = '',
+    this.ytDlpAudioFormatId = '',
+    this.ytDlpUsedCookies = false,
+    this.useYtDlpFallback = false,
   }) : addedAt = addedAt ?? DateTime.now();
 
   bool get isActiveStage =>
@@ -235,6 +245,10 @@ class DemoGrabbedMedia {
   final String pairedAudioUrl;
   final String pairedAudioExt;
   final String pairedAudioHeaders;
+  final String pageUrl;
+  final String ytDlpFormatId;
+  final String ytDlpAudioFormatId;
+  final bool ytDlpUsedCookies;
 
   const DemoGrabbedMedia({
     required this.title,
@@ -253,6 +267,10 @@ class DemoGrabbedMedia {
     this.pairedAudioUrl = '',
     this.pairedAudioExt = 'm4a',
     this.pairedAudioHeaders = '',
+    this.pageUrl = '',
+    this.ytDlpFormatId = '',
+    this.ytDlpAudioFormatId = '',
+    this.ytDlpUsedCookies = false,
   });
 
   String get streamBadge {

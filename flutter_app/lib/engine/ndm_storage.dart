@@ -611,6 +611,11 @@ class NdmStorage {
           pairedAudioUrl: m['pairedAudioUrl'] as String? ?? '',
           pairedAudioExt: m['pairedAudioExt'] as String? ?? 'm4a',
           pairedAudioHeaders: m['pairedAudioHeaders'] as String? ?? '',
+          ytDlpPageUrl: m['ytDlpPageUrl'] as String? ?? '',
+          ytDlpFormatId: m['ytDlpFormatId'] as String? ?? '',
+          ytDlpAudioFormatId: m['ytDlpAudioFormatId'] as String? ?? '',
+          ytDlpUsedCookies: m['ytDlpUsedCookies'] as bool? ?? false,
+          useYtDlpFallback: m['useYtDlpFallback'] as bool? ?? false,
           parts: rawParts
               .map((p) => DemoPart.fromJson(p as Map<String, dynamic>))
               .toList(),
@@ -663,6 +668,11 @@ class NdmStorage {
                 'pairedAudioUrl': d.pairedAudioUrl,
                 'pairedAudioExt': d.pairedAudioExt,
                 'pairedAudioHeaders': d.pairedAudioHeaders,
+                'ytDlpPageUrl': d.ytDlpPageUrl,
+                'ytDlpFormatId': d.ytDlpFormatId,
+                'ytDlpAudioFormatId': d.ytDlpAudioFormatId,
+                'ytDlpUsedCookies': d.ytDlpUsedCookies,
+                'useYtDlpFallback': d.useYtDlpFallback,
                 'parts': d.parts.map((p) => p.toJson()).toList(),
               })
           .toList(),

@@ -444,6 +444,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       pairedAudioUrl: media.pairedAudioUrl,
       pairedAudioExt: media.pairedAudioExt,
       pairedAudioHeaders: media.pairedAudioHeaders,
+      ytDlpPageUrl: media.pageUrl,
+      ytDlpFormatId: media.ytDlpFormatId,
+      ytDlpAudioFormatId: media.ytDlpAudioFormatId,
+      ytDlpUsedCookies: media.ytDlpUsedCookies,
       parts: const [],
     );
     _downloads.insert(0, item);
