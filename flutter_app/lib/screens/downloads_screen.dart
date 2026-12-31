@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
+import '../widgets/active_now_carousel.dart';
 import '../widgets/download_detail_sheet.dart';
 import '../widgets/neo_card.dart';
 
@@ -27,6 +28,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   MediaCategory _category = MediaCategory.all;
   String _searchQuery = '';
 
+  List<DemoDownload> get _activeItems => widget.downloads
+      .where((d) =>
+          d.status == DownloadStatus.downloading ||
+          d.status == DownloadStatus.paused)
+      .toList();
+
   List<DemoDownload> get _filtered {
     return widget.downloads.where((d) {
       if (_statusFilter != null && d.status != _statusFilter) return false;
@@ -39,10 +46,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }).toList();
   }
 
-  Color _statusColor(NeoPalette p, DownloadStatus s) {
+  void _openDetail(DemoDownload item) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => DownloadDetailSheet(
+        item: item,
+        onTogglePause: () => widget.onTogglePause(item),
+        onRemove: () => widget.onRemove(item),
+      ),
+    );
+  }
+
+  Color _statusColor(NeoPalette p, DownloadStatus s, String kind) {
     switch (s) {
       case DownloadStatus.downloading:
-        return p.accent;
+        return kind == 'HLS' ? p.accentSecondary : p.accent;
       case DownloadStatus.completed:
         return p.success;
       case DownloadStatus.paused:
@@ -73,8 +93,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
-    final activeCount =
-        widget.downloads.where((d) => d.status == DownloadStatus.downloading).length;
     final items = _filtered;
 
     return CustomScrollView(
@@ -83,9 +101,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           floating: true,
           title: Row(
             children: [
-              Text('NDM'),
+              const Text('NDM'),
               const SizedBox(width: 8),
-              NeoBadge(label: 'UI v2', color: p.accent),
+              NeoBadge(label: 'STORY', color: p.accent),
             ],
           ),
           actions: [
@@ -98,67 +116,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
         SliverToBoxAdapter(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
-            child: NeoCard(
-              padding: const EdgeInsets.all(16),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '$activeCount Active • ${widget.downloads.length} Total',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          activeCount > 0 ? '21.2 MB/s' : 'Idle',
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 26,
-                            fontWeight: FontWeight.w800,
-                            letterSpacing: -0.6,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: p.accentSoft,
-                      borderRadius: BorderRadius.circular(14),
-                    ),
-                    child: Icon(Icons.speed_rounded, color: p.accent, size: 26),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
-        SliverToBoxAdapter(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
             child: TextField(
               onChanged: (v) => setState(() => _searchQuery = v),
-              style: TextStyle(color: p.textPrimary),
+              style: TextStyle(color: p.textPrimary, fontSize: 13.5),
               decoration: InputDecoration(
                 hintText: 'Search downloads...',
-                prefixIcon: Icon(Icons.search_rounded, color: p.textSecondary),
+                hintStyle: TextStyle(color: p.textSecondary),
+                prefixIcon: Icon(Icons.search_rounded, color: p.textSecondary, size: 20),
                 filled: true,
                 fillColor: p.surface,
                 contentPadding: const EdgeInsets.symmetric(vertical: 0),
                 border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(NeoRadii.chip),
                   borderSide: BorderSide(color: p.cardBorder),
                 ),
                 enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(NeoRadii.chip),
                   borderSide: BorderSide(color: p.cardBorder),
                 ),
               ),
@@ -168,7 +142,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         SliverToBoxAdapter(
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
             child: Row(
               children: [
                 _statusChip('All', null),
@@ -176,24 +150,18 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 _statusChip('Done', DownloadStatus.completed),
                 _statusChip('Paused', DownloadStatus.paused),
                 _statusChip('Failed', DownloadStatus.failed),
+                _catChip('Videos', MediaCategory.videos),
+                _catChip('Music', MediaCategory.music),
+                _catChip('Archives', MediaCategory.archives),
+                _catChip('APK', MediaCategory.programs),
               ],
             ),
           ),
         ),
         SliverToBoxAdapter(
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Row(
-              children: [
-                _catChip('All', MediaCategory.all),
-                _catChip('Videos', MediaCategory.videos),
-                _catChip('Music', MediaCategory.music),
-                _catChip('Archives', MediaCategory.archives),
-                _catChip('APK', MediaCategory.programs),
-                _catChip('Docs', MediaCategory.documents),
-              ],
-            ),
+          child: ActiveNowCarousel(
+            activeItems: _activeItems,
+            onItemTap: _openDetail,
           ),
         ),
         if (items.isEmpty)
@@ -201,44 +169,34 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             hasScrollBody: false,
             child: Center(
               child: Text(
-                'No downloads match your filter',
+                'No media items match your filter',
                 style: TextStyle(color: p.textSecondary),
               ),
             ),
           )
         else
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 118),
             sliver: SliverList.separated(
               itemCount: items.length,
               separatorBuilder: (_, __) => const SizedBox(height: 10),
               itemBuilder: (context, index) {
                 final item = items[index];
-                final sColor = _statusColor(p, item.status);
+                final sColor = _statusColor(p, item.status, item.kind);
                 return NeoCard(
-                  onTap: () {
-                    showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (_) => DownloadDetailSheet(
-                        item: item,
-                        onTogglePause: () => widget.onTogglePause(item),
-                        onRemove: () => widget.onRemove(item),
-                      ),
-                    );
-                  },
+                  borderRadius: NeoRadii.card,
+                  onTap: () => _openDetail(item),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(
                         children: [
                           Container(
-                            width: 40,
-                            height: 40,
+                            width: 42,
+                            height: 42,
                             decoration: BoxDecoration(
                               color: sColor.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(12),
+                              borderRadius: BorderRadius.circular(NeoRadii.control),
                             ),
                             child: Icon(_categoryIcon(item.category), color: sColor, size: 21),
                           ),
@@ -280,10 +238,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       ),
                       const SizedBox(height: 10),
                       ClipRRect(
-                        borderRadius: BorderRadius.circular(6),
+                        borderRadius: BorderRadius.circular(999),
                         child: LinearProgressIndicator(
                           value: item.progress,
-                          minHeight: 5.5,
+                          minHeight: 5,
                           backgroundColor: p.surfaceAlt,
                           color: sColor,
                         ),
@@ -334,7 +292,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       child: FilterChip(
         label: Text(label),
         selected: selected,
-        onSelected: (_) => setState(() => _category = value),
+        onSelected: (_) => setState(() =>
+            _category = _category == value ? MediaCategory.all : value),
       ),
     );
   }

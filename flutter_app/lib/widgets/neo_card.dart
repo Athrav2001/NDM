@@ -11,6 +11,7 @@ class NeoCard extends StatelessWidget {
   final VoidCallback? onLongPress;
   final double borderRadius;
   final Color? borderColor;
+  final Gradient? gradient;
 
   const NeoCard({
     super.key,
@@ -19,8 +20,9 @@ class NeoCard extends StatelessWidget {
     this.margin,
     this.onTap,
     this.onLongPress,
-    this.borderRadius = 18,
+    this.borderRadius = NeoRadii.card,
     this.borderColor,
+    this.gradient,
   });
 
   @override
@@ -28,17 +30,18 @@ class NeoCard extends StatelessWidget {
     final p = context.neo;
     final radius = BorderRadius.circular(borderRadius);
     final decoration = BoxDecoration(
-      color: p.surface,
+      color: gradient == null ? p.surface : null,
+      gradient: gradient,
       borderRadius: radius,
       border: Border.all(
         color: borderColor ?? p.cardBorder,
-        width: p.isGlass ? 1.1 : 1.0,
+        width: 1.0,
       ),
       boxShadow: p.isGlass
           ? [
               BoxShadow(
-                color: p.accent.withValues(alpha: 0.08),
-                blurRadius: 18,
+                color: p.accent.withValues(alpha: 0.09),
+                blurRadius: 20,
                 offset: const Offset(0, 6),
               ),
             ]
@@ -96,19 +99,19 @@ class NeoBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
       decoration: BoxDecoration(
         color: background ?? color.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(NeoRadii.badge),
         border: Border.all(color: color.withValues(alpha: 0.35), width: 0.8),
       ),
       child: Text(
         label,
         style: TextStyle(
           color: color,
-          fontSize: 10.5,
-          fontWeight: FontWeight.w700,
-          letterSpacing: 0.3,
+          fontSize: 9.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.4,
         ),
       ),
     );

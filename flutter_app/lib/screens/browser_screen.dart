@@ -292,7 +292,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         ),
         Positioned(
           right: 16,
-          bottom: 18,
+          bottom: 100,
           child: FloatingActionButton.extended(
             heroTag: 'grabber_fab',
             onPressed: _openGrabberSheet,

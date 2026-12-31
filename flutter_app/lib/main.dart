@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'models/demo_models.dart';
 import 'screens/adblock_screen.dart';
@@ -119,7 +121,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
               ? name
               : (url.split('/').last.split('?').first.isNotEmpty
                   ? url.split('/').last.split('?').first
-                  : 'download_${_nextId}.bin');
+                  : 'download_$_nextId.bin');
           setState(() {
             _downloads.insert(
               0,
@@ -224,6 +226,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     };
 
     return Scaffold(
+      extendBody: true,
       body: Stack(
         children: [
           if (p.isGlass) ...[
@@ -237,7 +240,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      const Color(0xFF7C3AED).withValues(alpha: 0.45),
+                      const Color(0xFF7C3AED).withValues(alpha: 0.42),
                       Colors.transparent,
                     ],
                   ),
@@ -245,7 +248,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
               ),
             ),
             Positioned(
-              bottom: 60,
+              bottom: 90,
               right: -80,
               child: Container(
                 width: 280,
@@ -254,7 +257,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      const Color(0xFF4F46E5).withValues(alpha: 0.35),
+                      p.accentSecondary.withValues(alpha: 0.25),
                       Colors.transparent,
                     ],
                   ),
@@ -263,41 +266,121 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
             ),
           ],
           body,
+          // Story Studio Floating Pill Bottom Navigation Bar
+          Positioned(
+            left: 18,
+            right: 18,
+            bottom: 16,
+            child: SafeArea(
+              top: false,
+              child: _FloatingPillNav(
+                selectedIndex: _tab,
+                onSelect: (i) => setState(() => _tab = i),
+                onQuickAdd: _openAddSheet,
+              ),
+            ),
+          ),
         ],
       ),
-      floatingActionButton: _tab == 0
-          ? FloatingActionButton.extended(
-              heroTag: 'add_dl_fab',
-              onPressed: _openAddSheet,
-              icon: const Icon(Icons.add_rounded),
-              label: const Text('Add'),
-            )
-          : null,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.download_outlined),
-            selectedIcon: Icon(Icons.download_rounded),
-            label: 'Downloads',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.public_outlined),
-            selectedIcon: Icon(Icons.public_rounded),
-            label: 'Browser',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.queue_play_next_outlined),
-            selectedIcon: Icon(Icons.queue_play_next_rounded),
-            label: 'Queues',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings_rounded),
-            label: 'Settings',
+    );
+  }
+}
+
+class _FloatingPillNav extends StatelessWidget {
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+  final VoidCallback onQuickAdd;
+
+  const _FloatingPillNav({
+    required this.selectedIndex,
+    required this.onSelect,
+    required this.onQuickAdd,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.neo;
+    final radius = BorderRadius.circular(NeoRadii.navBar);
+
+    Widget bar = Container(
+      height: 64,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: p.surface.withValues(alpha: p.isLight ? 0.94 : 0.90),
+        borderRadius: radius,
+        border: Border.all(
+          color: p.isGlass ? p.accent.withValues(alpha: 0.35) : p.cardBorder,
+          width: 1,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: p.isLight ? 0.08 : 0.45),
+            blurRadius: 24,
+            offset: const Offset(0, 10),
           ),
         ],
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceAround,
+        children: [
+          _navItem(p, 0, Icons.download_rounded, Icons.download_outlined, 'Home'),
+          _navItem(p, 1, Icons.public_rounded, Icons.public_outlined, 'Browser'),
+          GestureDetector(
+            onTap: onQuickAdd,
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: p.accent,
+              ),
+              child: Icon(
+                Icons.add_rounded,
+                color: p.isLight
+                    ? Colors.white
+                    : (p.preset == NeoThemePreset.minimalMono ? Colors.black : Colors.black),
+                size: 24,
+              ),
+            ),
+          ),
+          _navItem(p, 2, Icons.queue_play_next_rounded, Icons.queue_play_next_outlined, 'Queues'),
+          _navItem(p, 3, Icons.settings_rounded, Icons.settings_outlined, 'Settings'),
+        ],
+      ),
+    );
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: bar,
+      ),
+    );
+  }
+
+  Widget _navItem(
+    NeoPalette p,
+    int index,
+    IconData activeIcon,
+    IconData icon,
+    String label,
+  ) {
+    final selected = selectedIndex == index;
+    return InkWell(
+      borderRadius: BorderRadius.circular(999),
+      onTap: () => onSelect(index),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? p.accentSoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Icon(
+          selected ? activeIcon : icon,
+          color: selected ? p.accent : p.textSecondary,
+          size: 22,
+        ),
       ),
     );
   }
