@@ -14,6 +14,10 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewDatabase
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -37,6 +41,7 @@ class MainActivity : FlutterActivity() {
     private var methodChannel: MethodChannel? = null
     private var pendingPermResult: MethodChannel.Result? = null
     private var initialSharedUrl: String? = null
+    private var initialBrowserLaunch = false
     private var notifReceiverRegistered = false
 
     private val notifActionReceiver = object : BroadcastReceiver() {
@@ -56,16 +61,24 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initialSharedUrl = extractSharedUrl(intent)
+        initialBrowserLaunch = isBrowserLauncherIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isBrowserLauncherIntent(intent)) {
+            methodChannel?.invokeMethod("onBrowserLaunch", null)
+            return
+        }
         val url = extractSharedUrl(intent)
         if (!url.isNullOrBlank()) {
             methodChannel?.invokeMethod("onSharedUrl", url)
         }
     }
+
+    private fun isBrowserLauncherIntent(intent: Intent?): Boolean =
+        intent?.component?.className == BROWSER_ALIAS
 
     private fun extractSharedUrl(intent: Intent?): String? {
         if (intent == null) return null
@@ -118,6 +131,26 @@ class MainActivity : FlutterActivity() {
                     val u = initialSharedUrl
                     initialSharedUrl = null
                     result.success(u)
+                }
+                "isBrowserLauncherIntent" -> {
+                    result.success(initialBrowserLaunch)
+                    initialBrowserLaunch = false
+                }
+                "clearBrowserData" -> {
+                    runCatching {
+                        WebStorage.getInstance().deleteAllData()
+                        WebViewDatabase.getInstance(this).clearHttpAuthUsernamePassword()
+                        WebView(this).apply {
+                            clearCache(true)
+                            clearHistory()
+                            clearFormData()
+                            destroy()
+                        }
+                    }
+                    CookieManager.getInstance().removeAllCookies {
+                        CookieManager.getInstance().flush()
+                        result.success(true)
+                    }
                 }
 
                 "isStoragePermissionGranted" -> {
@@ -299,11 +332,15 @@ class MainActivity : FlutterActivity() {
                         formatId = formatId,
                         preferCookies = preferCookies,
                         processId = processId,
-                        onProgress = { pct ->
+                        onProgress = { pct, line ->
                             runOnUiThread {
                                 ch.invokeMethod(
                                     "onYtDlpProgress",
-                                    mapOf("processId" to processId, "progress" to pct.toDouble())
+                                    mapOf(
+                                        "processId" to processId,
+                                        "progress" to pct.toDouble(),
+                                        "line" to line,
+                                    )
                                 )
                             }
                         },

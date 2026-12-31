@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
+import android.view.MotionEvent
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.URLUtil
@@ -14,6 +15,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.WebStorage
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -55,6 +57,8 @@ class NdmNativeWebView(
     private var incognito: Boolean = params["incognito"] as? Boolean ?: false
 
     private val sniffedUrls = LinkedHashSet<String>()
+    private var pullStartY = 0f
+    private var pullToRefreshReady = false
 
     init {
         channel.setMethodCallHandler(this)
@@ -69,6 +73,28 @@ class NdmNativeWebView(
         settings.builtInZoomControls = true
         settings.displayZoomControls = false
         settings.setSupportMultipleWindows(false)
+        webView.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pullStartY = event.y
+                    pullToRefreshReady = view.scrollY == 0
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (view.scrollY > 0 || event.y < pullStartY) pullToRefreshReady = false
+                }
+                MotionEvent.ACTION_UP -> {
+                    val pullDistance = event.y - pullStartY
+                    if (pullToRefreshReady && view.scrollY == 0 &&
+                        pullDistance > 96 * context.resources.displayMetrics.density
+                    ) {
+                        webView.reload()
+                    }
+                    pullToRefreshReady = false
+                }
+                MotionEvent.ACTION_CANCEL -> pullToRefreshReady = false
+            }
+            false
+        }
         if (incognito) {
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             CookieManager.getInstance().setAcceptThirdPartyCookies(webView, false)
@@ -221,6 +247,7 @@ class NdmNativeWebView(
                 if (webView.canGoBack()) webView.goBack()
                 result.success(webView.canGoBack())
             }
+            "canGoBack" -> result.success(webView.canGoBack())
             "goForward" -> {
                 if (webView.canGoForward()) webView.goForward()
                 result.success(webView.canGoForward())
@@ -244,6 +271,8 @@ class NdmNativeWebView(
             "clearData" -> {
                 webView.clearCache(true)
                 webView.clearHistory()
+                webView.clearFormData()
+                WebStorage.getInstance().deleteAllData()
                 CookieManager.getInstance().removeAllCookies(null)
                 CookieManager.getInstance().flush()
                 result.success(null)

@@ -247,6 +247,13 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
                 ),
               ],
             ),
+            const SizedBox(height: 4),
+            Text(
+              '${item.downloadedLabel} / ${item.totalLabel} • ${item.speedLabel}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: p.textSecondary, fontSize: 12),
+            ),
             const SizedBox(height: 12),
             _buildSegmentedPartsBar(p, item, sColor),
             const SizedBox(height: 16),

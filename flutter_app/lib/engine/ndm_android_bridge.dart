@@ -6,15 +6,19 @@ class NdmAndroidBridge {
   NdmAndroidBridge._();
 
   static const MethodChannel _ch = MethodChannel('com.neo.ndm/android');
-  static final Map<String, void Function(double)> _ytDlpProgressHandlers = {};
+  static final Map<String, void Function(double, String)> _ytDlpProgressHandlers = {};
 
   static void setEventHandler({
     void Function(String url)? onSharedUrl,
+    void Function()? onBrowserLaunch,
     void Function()? onNotificationPauseAll,
     void Function()? onNotificationStopAll,
   }) {
     _ch.setMethodCallHandler((call) async {
       switch (call.method) {
+        case 'onBrowserLaunch':
+          onBrowserLaunch?.call();
+          break;
         case 'onSharedUrl':
           final url = call.arguments as String?;
           if (url != null && url.trim().isNotEmpty) {
@@ -32,7 +36,10 @@ class NdmAndroidBridge {
           final processId = data['processId'] as String?;
           final progress = (data['progress'] as num?)?.toDouble();
           if (processId != null && progress != null) {
-            _ytDlpProgressHandlers[processId]?.call(progress);
+            _ytDlpProgressHandlers[processId]?.call(
+              progress,
+              data['line'] as String? ?? '',
+            );
           }
           break;
       }
@@ -44,6 +51,22 @@ class NdmAndroidBridge {
       return await _ch.invokeMethod<String>('getInitialSharedUrl');
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<bool> isBrowserLauncherIntent() async {
+    try {
+      return await _ch.invokeMethod<bool>('isBrowserLauncherIntent') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> clearBrowserData() async {
+    try {
+      return await _ch.invokeMethod<bool>('clearBrowserData') ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -223,7 +246,7 @@ class NdmAndroidBridge {
     String headersRaw = '',
     String? formatId,
     bool preferCookies = false,
-    void Function(double progress)? onProgress,
+    void Function(double progress, String line)? onProgress,
     String processId = 'ndm_ytdlp_dl',
   }) async {
     if (onProgress != null) _ytDlpProgressHandlers[processId] = onProgress;

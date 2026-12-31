@@ -41,6 +41,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late bool _adBlockEnabled;
   late String _userAgent;
   bool _isLoading = false;
+  bool _handlingSystemBack = false;
   double _loadProgress = 0.0;
   MethodChannel? _nativeWebCh;
   String? _pendingNativeUrl;
@@ -77,6 +78,44 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   void _nativeReload() {
     _nativeWebCh?.invokeMethod('reload');
+  }
+
+  Future<void> _handleSystemBack() async {
+    if (_handlingSystemBack) return;
+    _handlingSystemBack = true;
+    try {
+      final ch = _nativeWebCh;
+      if (_activeTab.url.isNotEmpty && ch != null) {
+        final canGoBack = await ch.invokeMethod<bool>('canGoBack') ?? false;
+        if (canGoBack) {
+          await ch.invokeMethod<void>('goBack');
+          return;
+        }
+      }
+      if (_activeTab.url.isNotEmpty) {
+        setState(() {
+          _activeTab.url = '';
+          _activeTab.title = 'NDM Browser Home';
+          _urlCtrl.clear();
+        });
+        NdmStorage.saveTabs(_tabs);
+      } else {
+        widget.onReturnHome();
+      }
+    } catch (_) {
+      if (_activeTab.url.isNotEmpty) {
+        setState(() {
+          _activeTab.url = '';
+          _activeTab.title = 'NDM Browser Home';
+          _urlCtrl.clear();
+        });
+        NdmStorage.saveTabs(_tabs);
+      } else {
+        widget.onReturnHome();
+      }
+    } finally {
+      _handlingSystemBack = false;
+    }
   }
 
   void _nativeSetDesktopMode(bool desktop) {
@@ -405,11 +444,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           final url = m['url'] as String? ?? '';
           if (url.isEmpty || _grabbedMedia.any((e) => e.url == url)) continue;
           final sz = (m['sizeBytes'] as num?)?.toInt() ?? 0;
-          final szLabel = sz > 0
-              ? (sz >= 1024 * 1024
-                  ? '${(sz / (1024 * 1024)).toStringAsFixed(1)} MB'
-                  : '${(sz / 1024).round()} KB')
-              : 'yt-dlp';
+          final szLabel = sz > 0 ? _formatGrabberBytes(sz) : 'Size unknown';
           _grabbedMedia.insert(
             0,
             DemoGrabbedMedia(
@@ -1169,14 +1204,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ListTile(
-                leading: Icon(Icons.bookmark_add_outlined, color: p.accentBright),
-                title: const Text('Bookmark this page'),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _openEditBookmarkSheet();
-                },
-              ),
+              if (_activeTab.url.isNotEmpty)
+                ListTile(
+                  leading: Icon(Icons.bookmark_add_outlined, color: p.accentBright),
+                  title: const Text('Bookmark this page'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openEditBookmarkSheet();
+                  },
+                ),
               if (_activeTab.url.isNotEmpty)
                 ListTile(
                   leading: Icon(Icons.share_outlined, color: p.textPrimary),
@@ -1192,6 +1228,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 onTap: () {
                   Navigator.pop(ctx);
                   _openHistorySheet();
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.delete_sweep_outlined, color: p.statusError),
+                title: const Text('Clear all browsing data'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _confirmClearBrowsingData();
                 },
               ),
               ListTile(
@@ -1229,19 +1273,65 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  void _confirmClearBrowsingData() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Clear all browsing data?'),
+        content: const Text(
+          'This clears browser history, cookies, cached files, and website data. '
+          'Bookmarks and downloads stay.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () async {
+              Navigator.pop(ctx);
+              try {
+                await _nativeWebCh?.invokeMethod<void>('clearData');
+              } catch (_) {}
+              final cleared = await NdmAndroidBridge.clearBrowserData();
+              if (!mounted) return;
+              if (cleared) {
+                setState(_history.clear);
+                await NdmStorage.saveHistory(_history);
+              }
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(cleared ? 'Browsing data cleared' : 'Could not clear browsing data'),
+                  duration: Duration(seconds: 2),
+                ),
+              );
+            },
+            child: const Text('Clear data'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
     final onHome = _activeTab.url.isEmpty;
 
-    return SafeArea(
-      child: Column(
-        children: [
-          Expanded(
-            child: onHome ? _buildCustomBrowserHome(p) : _buildWebPreview(p),
-          ),
-          _buildBottomChrome(p),
-        ],
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) _handleSystemBack();
+      },
+      child: SafeArea(
+        child: Column(
+          children: [
+            Expanded(
+              child: onHome ? _buildCustomBrowserHome(p) : _buildWebPreview(p),
+            ),
+            _buildBottomChrome(p),
+          ],
+        ),
       ),
     );
   }
@@ -1310,15 +1400,25 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ),
         ),
         const SizedBox(height: 22),
-        Text('QUICK ACCESS',
-            style: TextStyle(
-                color: p.textSecondary,
-                fontSize: 11,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 0.7)),
-        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('QUICK ACCESS',
+                style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7)),
+            IconButton(
+              tooltip: 'Add bookmark',
+              onPressed: () => _openEditBookmarkSheet(),
+              icon: Icon(Icons.add_circle_outline_rounded, color: p.accentBright),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
         GridView.builder(
-          itemCount: _quickAccess.length,
+          itemCount: _quickAccess.length + _bookmarks.length,
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
@@ -1328,18 +1428,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
             childAspectRatio: 0.92,
           ),
           itemBuilder: (ctx, i) {
-            final q = _quickAccess[i];
+            final isBuiltIn = i < _quickAccess.length;
+            final bookmark = isBuiltIn ? null : _bookmarks[i - _quickAccess.length];
+            final title = isBuiltIn ? _quickAccess[i].name : bookmark!.title;
+            final icon = isBuiltIn ? _quickAccess[i].icon : Icons.bookmark_rounded;
             return NeoCard(
               borderRadius: 20,
               padding: const EdgeInsets.all(8),
-              onTap: () => _navigateTo(q.url),
+              onTap: () => _navigateTo(isBuiltIn ? _quickAccess[i].url : bookmark!.url),
+              onLongPress: isBuiltIn ? null : () => _openEditBookmarkSheet(existing: bookmark),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(q.icon, color: p.accentBright, size: 22),
+                  Icon(icon, color: p.accentBright, size: 22),
                   const SizedBox(height: 6),
                   Text(
-                    q.name,
+                    title,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1350,75 +1454,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
             );
           },
         ),
-        const SizedBox(height: 20),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text('BOOKMARKS',
-                style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.7)),
-            TextButton.icon(
-              onPressed: () => _openEditBookmarkSheet(),
-              icon: const Icon(Icons.add_rounded, size: 16),
-              label: const Text('Add'),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        if (_bookmarks.isNotEmpty) ...[
-          SizedBox(
-            height: 38,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: _bookmarks.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (ctx, i) {
-                final bm = _bookmarks[i];
-                return ActionChip(
-                  avatar: Icon(Icons.bookmark_rounded, size: 15, color: p.accentBright),
-                  label: Text(bm.title, style: const TextStyle(fontSize: 11.5)),
-                  onPressed: () => _navigateTo(bm.url),
-                );
-              },
-            ),
-          ),
-          const SizedBox(height: 10),
-        ],
-        ..._bookmarks.map((bm) => NeoCard(
-              margin: const EdgeInsets.only(bottom: 8),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              borderRadius: 20,
-              onTap: () => _navigateTo(bm.url),
-              onLongPress: () => _openEditBookmarkSheet(existing: bm),
-              child: Row(
-                children: [
-                  Icon(Icons.bookmark_rounded, color: p.accentBright, size: 20),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(bm.title,
-                            style: TextStyle(
-                                color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5)),
-                        Text(bm.url,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                    onPressed: () => _openLinkContextMenu(bm.url, title: bm.title),
-                    icon: Icon(Icons.more_vert_rounded, color: p.textSecondary, size: 18),
-                  ),
-                ],
-              ),
-            )),
       ],
     );
   }
@@ -1630,16 +1665,21 @@ class _GrabberSheetState extends State<_GrabberSheet> {
       if (format.contains('webm')) return 2;
       return 3;
     }
-    int quality(DemoGrabbedMedia m) =>
-        int.tryParse(RegExp(r'(\d{3,4})p').firstMatch(m.quality)?.group(1) ?? '') ?? 0;
+    int quality(DemoGrabbedMedia m) {
+      final match = RegExp(r'(?:×|x)(\d{3,4})|(?:^|\D)(\d{3,4})p', caseSensitive: false)
+          .firstMatch(m.quality);
+      return int.tryParse(match?.group(1) ?? match?.group(2) ?? '') ?? 0;
+    }
     visible.sort((a, b) {
       final byFormat = formatRank(a).compareTo(formatRank(b));
       if (byFormat != 0) return byFormat;
-      final byCodec = a.codec.toLowerCase().compareTo(b.codec.toLowerCase());
-      if (byCodec != 0) return byCodec;
+      final byFormatName = a.format.toLowerCase().compareTo(b.format.toLowerCase());
+      if (byFormatName != 0) return byFormatName;
       final byQuality = quality(b).compareTo(quality(a));
       if (byQuality != 0) return byQuality;
-      return b.sizeBytes.compareTo(a.sizeBytes);
+      final bySize = b.sizeBytes.compareTo(a.sizeBytes);
+      if (bySize != 0) return bySize;
+      return a.codec.toLowerCase().compareTo(b.codec.toLowerCase());
     });
     return visible;
   }
@@ -1826,7 +1866,25 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                 itemBuilder: (ctx, i) {
                   final m = items[i];
                   final checked = _selectedUrls.contains(m.url);
-                  return NeoCard(
+                  final showFormatHeader = i == 0 ||
+                      items[i - 1].format.toLowerCase() != m.format.toLowerCase();
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (showFormatHeader)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+                          child: Text(
+                            m.format.toUpperCase(),
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: 0.8,
+                            ),
+                          ),
+                        ),
+                      NeoCard(
                     borderRadius: 22,
                     padding: const EdgeInsets.all(12),
                     onTap: _bulkMode
@@ -1919,6 +1977,8 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                           ),
                       ],
                     ),
+                      ),
+                    ],
                   );
                 },
               ),

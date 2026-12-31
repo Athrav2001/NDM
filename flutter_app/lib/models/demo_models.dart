@@ -209,9 +209,9 @@ class DemoDownload {
   String get statusLabel {
     switch (status) {
       case DownloadStatus.downloading:
-        return 'Downloading';
+        return useYtDlpFallback ? 'Downloading video' : 'Downloading';
       case DownloadStatus.audio:
-        return 'Audio';
+        return 'Downloading audio';
       case DownloadStatus.merging:
         return 'Merging';
       case DownloadStatus.retrying:

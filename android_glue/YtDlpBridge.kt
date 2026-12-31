@@ -329,8 +329,10 @@ object YtDlpBridge {
                 if (hasVideo && !hasAudio && !isStream && paired == null) continue
 
                 val fps = f.optInt("fps", 0)
+                val width = f.optInt("width", 0)
                 val abr = f.optInt("abr", f.optInt("tbr", 0))
                 val quality = when {
+                    hasVideo && width > 0 && height > 0 -> "${width}×${height}${if (fps >= 50) " · ${fps}fps" else ""}"
                     hasVideo && fps >= 50 -> "${height}p$fps"
                     hasVideo && height > 0 -> "${height}p"
                     hasAudio && abr > 0 -> "${abr} kbps"
@@ -339,7 +341,7 @@ object YtDlpBridge {
                 }
                 val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
                 val vSize = pickSizeBytes(f, tbr, duration)
-                val totalSize = if (paired != null && vSize > 0L && paired.sizeBytes > 0L) vSize + paired.sizeBytes else vSize
+                val totalSize = vSize + (paired?.sizeBytes ?: 0L)
 
                 val displayFmt = when {
                     isStream -> "HLS"
@@ -549,7 +551,7 @@ object YtDlpBridge {
         formatId: String?,
         preferCookies: Boolean,
         processId: String,
-        onProgress: (Float) -> Unit,
+        onProgress: (Float, String) -> Unit,
         onSuccess: (String) -> Unit,
         onError: (String) -> Unit,
     ) {
@@ -615,9 +617,9 @@ object YtDlpBridge {
                         }
                     }, 5L, 5L, TimeUnit.SECONDS)
                     return try {
-                        val response = YoutubeDL.getInstance().execute(req, processId) { progress, _, _ ->
+                        val response = YoutubeDL.getInstance().execute(req, processId) { progress, _, line ->
                             lastActivity.set(System.currentTimeMillis())
-                            if (progress >= 0f && progress <= 100f) onProgress(progress)
+                            if (progress >= 0f && progress <= 100f) onProgress(progress, line)
                         }
                         timeout.get()?.let { throw IllegalStateException(it) }
                         response
