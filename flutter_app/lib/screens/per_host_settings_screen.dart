@@ -86,8 +86,8 @@ class _PerHostSettingsScreenState extends State<PerHostSettingsScreen> {
                   Slider(
                     value: threads,
                     min: 1,
-                    max: 16,
-                    divisions: 15,
+                    max: 32,
+                    divisions: 31,
                     onChanged: (v) => setSheetState(() => threads = v),
                   ),
                   TextField(

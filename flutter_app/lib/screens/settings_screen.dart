@@ -31,17 +31,6 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  // OG AndroidSettingsComponent.kt parity states
-  String _language = 'English';
-  double _uiScale = 1.0;
-  bool _relativeDateTime = true;
-  bool _playSound = true;
-  bool _autoStart = false;
-  String _sizeUnit = 'MB (Binary)';
-  String _speedUnit = 'MB/s';
-  bool _useAverageSpeed = false;
-  bool _autoShowProgress = true;
-  bool _showFinishWindow = true;
   String _defaultFolder = '/storage/emulated/0/Download/NDM';
   bool _useCategoryByDefault = true;
   double _speedLimitKb = 0;
@@ -136,106 +125,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Group 2: Language & UI Scale
-        _sectionLabel(p, 'LANGUAGE & DISPLAY'),
-        NeoCard(
-          borderRadius: NeoRadii.defaultRounded,
-          child: Column(
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.translate_rounded, color: p.textPrimary),
-                title: const Text('Language'),
-                trailing: Text(_language, style: TextStyle(color: p.accentBright)),
-                onTap: () => setState(() {
-                  _language = _language == 'English' ? 'Hinglish' : 'English';
-                }),
-              ),
-              const Divider(height: 1),
-              const SizedBox(height: 8),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text('UI Scale'),
-                  NeoBadge(label: '${(_uiScale * 100).round()}%', color: p.accentBright),
-                ],
-              ),
-              Slider(
-                value: _uiScale,
-                min: 0.85,
-                max: 1.25,
-                divisions: 8,
-                onChanged: (v) => setState(() => _uiScale = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Use relative date & time'),
-                value: _relativeDateTime,
-                onChanged: (v) => setState(() => _relativeDateTime = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Play sound notification'),
-                value: _playSound,
-                onChanged: (v) => setState(() => _playSound = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-start on boot'),
-                value: _autoStart,
-                onChanged: (v) => setState(() => _autoStart = v),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // Group 5 & 6: Units & Windows
-        _sectionLabel(p, 'UNITS & NOTIFICATIONS'),
-        NeoCard(
-          borderRadius: NeoRadii.defaultRounded,
-          child: Column(
-            children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Size Unit'),
-                trailing: Text(_sizeUnit, style: TextStyle(color: p.accentBright)),
-                onTap: () => setState(() {
-                  _sizeUnit = _sizeUnit.startsWith('MB') ? 'MiB (IEC)' : 'MB (Binary)';
-                }),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Speed Unit'),
-                trailing: Text(_speedUnit, style: TextStyle(color: p.accentBright)),
-                onTap: () => setState(() {
-                  _speedUnit = _speedUnit == 'MB/s' ? 'Mbps' : 'MB/s';
-                }),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Use average speed'),
-                value: _useAverageSpeed,
-                onChanged: (v) => setState(() => _useAverageSpeed = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Auto-show progress sheet'),
-                value: _autoShowProgress,
-                onChanged: (v) => setState(() => _autoShowProgress = v),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Show download finish window'),
-                value: _showFinishWindow,
-                onChanged: (v) => setState(() => _showFinishWindow = v),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-
-        // Group 7 & 8: Download Engine
+        // Download Engine
         _sectionLabel(p, 'DOWNLOAD ENGINE'),
         NeoCard(
           borderRadius: NeoRadii.defaultRounded,
@@ -264,7 +154,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _sliderRow(p, 'Speed Limit (KB/s)', _speedLimitKb, 0, 10240, 20,
                   _speedLimitKb == 0 ? 'Unlimited' : '${_speedLimitKb.round()} KB/s',
                   (v) => setState(() => _speedLimitKb = v)),
-              _sliderRow(p, 'Thread Count', _defaultThreads, 1, 16, 15,
+              _sliderRow(p, 'Thread Count', _defaultThreads, 1, 32, 31,
                   '${_defaultThreads.round()}x',
                   (v) => setState(() => _defaultThreads = v)),
               _sliderRow(p, 'Max Concurrent Downloads', _maxConcurrent, 1, 8, 7,

@@ -100,8 +100,8 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
             Slider(
               value: _threads,
               min: 1,
-              max: 16,
-              divisions: 15,
+              max: 32,
+              divisions: 31,
               onChanged: (v) => setState(() => _threads = v),
             ),
             _field(p, _speedCtrl, 'Speed Limit (KB/s, 0 = Unlimited)',
