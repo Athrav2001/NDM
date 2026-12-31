@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import 'active_now_carousel.dart';
-import 'neo_card.dart';
 
 class DownloadDetailSheet extends StatefulWidget {
   final DemoDownload item;
