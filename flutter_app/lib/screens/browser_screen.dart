@@ -955,22 +955,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     ),
                     IconButton(
                       constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                      tooltip: 'Back',
-                      onPressed: () {
-                        if (_activeTab.url.isNotEmpty) {
-                          setState(() {
-                            _activeTab.url = '';
-                            _activeTab.title = 'NDM Browser Home';
-                            _urlCtrl.clear();
-                          });
-                        } else {
-                          widget.onReturnHome();
-                        }
-                      },
-                      icon: Icon(Icons.arrow_back_rounded, color: p.textPrimary),
-                    ),
-                    IconButton(
-                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                       tooltip: 'Menu',
                       onPressed: _openBrowserMenu,
                       icon: Icon(Icons.more_horiz_rounded, color: p.textPrimary),
@@ -1001,29 +985,15 @@ class _GrabberSheet extends StatefulWidget {
 
 class _GrabberSheetState extends State<_GrabberSheet> {
   String _filter = 'All';
-  String _sort = 'Best Quality';
   String _ytState = 'idle'; // idle / starting / extracting / done
   bool _bulkMode = false;
   final Set<String> _selectedUrls = {};
 
   List<DemoGrabbedMedia> get _items {
-    final list = kDemoGrabbedMedia.where((m) {
+    return kDemoGrabbedMedia.where((m) {
       if (_filter == 'All') return true;
       return m.group == _filter;
     }).toList();
-    list.sort((a, b) {
-      switch (_sort) {
-        case 'Largest Size':
-          return b.sizeBytes.compareTo(a.sizeBytes);
-        case 'Name A-Z':
-          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
-        case 'yt-dlp First':
-          return (b.source == 'yt-dlp' ? 1 : 0).compareTo(a.source == 'yt-dlp' ? 1 : 0);
-        default:
-          return b.sizeBytes.compareTo(a.sizeBytes);
-      }
-    });
-    return list;
   }
 
   void _triggerYtDlp() {
@@ -1087,23 +1057,6 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                     label: Text(f),
                     selected: _filter == f,
                     onSelected: (_) => setState(() => _filter = f),
-                  ),
-                );
-              }).toList(),
-            ),
-          ),
-          const SizedBox(height: 6),
-          // Sort chips
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: ['Best Quality', 'Largest Size', 'Name A-Z', 'yt-dlp First'].map((s) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: FilterChip(
-                    label: Text(s, style: const TextStyle(fontSize: 11)),
-                    selected: _sort == s,
-                    onSelected: (_) => setState(() => _sort = s),
                   ),
                 );
               }).toList(),
