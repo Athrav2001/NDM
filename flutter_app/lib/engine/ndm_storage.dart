@@ -626,9 +626,7 @@ class NdmStorage {
     }
   }
 
-  static int get searchEngineId => _readInt('ndm_search_engine_id', 0);
-  static Future<void> setSearchEngineId(int v) async =>
-      await _writePreference('ndm_search_engine_id', v.clamp(0, 4).toString());
+  static int get searchEngineId => 1; // Google is the fixed browser search engine.
 
   static Future<void> saveDownloads(List<DemoDownload> items) async {
     final encoded = jsonEncode(

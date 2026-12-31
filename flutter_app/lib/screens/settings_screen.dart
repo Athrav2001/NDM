@@ -301,29 +301,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.search_rounded, color: p.accentBright),
-                title: const Text('Search engine'),
-                trailing: DropdownButton<int>(
-                  value: NdmStorage.searchEngineId,
-                  underline: const SizedBox.shrink(),
-                  dropdownColor: p.surfaceAlt,
-                  items: const [
-                    DropdownMenuItem(value: 0, child: Text('DuckDuckGo')),
-                    DropdownMenuItem(value: 1, child: Text('Google')),
-                    DropdownMenuItem(value: 2, child: Text('Brave')),
-                    DropdownMenuItem(value: 3, child: Text('Bing')),
-                    DropdownMenuItem(value: 4, child: Text('Startpage')),
-                  ],
-                  onChanged: (v) async {
-                    if (v != null) {
-                      await NdmStorage.setSearchEngineId(v);
-                      if (mounted) setState(() {});
-                    }
-                  },
-                ),
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.router_outlined, color: p.accentBright),
                 title: const Text('Proxy'),
                 subtitle: Text(

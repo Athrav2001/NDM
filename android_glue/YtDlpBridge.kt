@@ -28,8 +28,13 @@ object YtDlpBridge {
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     @Volatile
     private var initialized = false
+    @Volatile
+    private var updateCheckedThisSession = false
     private const val ACTIVE_PROCESS_ID = "ndm_ytdlp_extract"
     private const val TOTAL_EXTRACT_DEADLINE_MS = 75_000L
+    private const val UPDATE_PREFS = "ndm_ytdlp_runtime"
+    private const val UPDATE_KEY = "last_update_ms"
+    private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     private data class AudioCandidate(
         val url: String,
@@ -74,10 +79,7 @@ object YtDlpBridge {
             }, TOTAL_EXTRACT_DEADLINE_MS, TimeUnit.MILLISECONDS)
 
             try {
-                if (!initialized) {
-                    YoutubeDL.getInstance().init(appCtx)
-                    initialized = true
-                }
+                prepareEngine(appCtx)
 
                 fun executeOnce(useCookies: Boolean): Pair<String, String> {
                     if (timedOut.get() || System.currentTimeMillis() >= deadlineMs) {
@@ -161,7 +163,7 @@ object YtDlpBridge {
                 }
                 onSuccess(parsed)
             } catch (e: Exception) {
-                onError(e.message ?: "yt-dlp extraction failed")
+                onError(e.message?.takeIf { it.isNotBlank() } ?: "yt-dlp extraction failed")
             } finally {
                 watchdog.cancel(false)
                 runCatching { cookieFile?.delete() }
@@ -175,6 +177,32 @@ object YtDlpBridge {
             if (dir.exists()) dir.deleteRecursively()
         }
         YoutubeDL.getInstance().init(context)
+    }
+
+    /** Mirrors OG YtDlpRuntime: keep the bundled yt-dlp current at most once per 24 hours. */
+    private fun prepareEngine(context: Context) {
+        if (!initialized) {
+            YoutubeDL.getInstance().init(context)
+            initialized = true
+        }
+        if (updateCheckedThisSession) return
+        synchronized(this) {
+            if (updateCheckedThisSession) return
+            val prefs = context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val lastUpdate = prefs.getLong(UPDATE_KEY, 0L)
+            if (lastUpdate > 0L && now - lastUpdate < UPDATE_INTERVAL_MS) {
+                updateCheckedThisSession = true
+                return
+            }
+            updateCheckedThisSession = true
+            val status = runCatching {
+                YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
+            }.getOrNull()
+            if (status != null) {
+                prefs.edit().putLong(UPDATE_KEY, now).apply()
+            }
+        }
     }
 
     private fun writeTempNetscapeCookieFile(
@@ -295,24 +323,29 @@ object YtDlpBridge {
                 val isStream = "m3u8" in protocol || directUrl.lowercase(Locale.US).contains(".m3u8")
                 val height = f.optInt("height", 0)
 
-                // User requirement: yt-dlp ONLY returns MP4 480p–1440p video (with auto-merge audio pairing).
-                if (isStream || !hasVideo) continue
-                if (ext != "mp4" && ext != "m4v") continue
-                if (height < 480 || height > 1440) continue
-
-                val paired = if (!hasAudio) {
+                val paired = if (hasVideo && !hasAudio && !isStream) {
                     pickBestAudioForVideo(ext, vcodec, audioPool)
                 } else null
-                if (!hasAudio && paired == null) continue
+                if (hasVideo && !hasAudio && !isStream && paired == null) continue
 
                 val fps = f.optInt("fps", 0)
                 val abr = f.optInt("abr", f.optInt("tbr", 0))
-                val quality = if (fps >= 50) "${height}p$fps" else "${height}p"
+                val quality = when {
+                    hasVideo && fps >= 50 -> "${height}p$fps"
+                    hasVideo && height > 0 -> "${height}p"
+                    hasAudio && abr > 0 -> "${abr} kbps"
+                    hasAudio -> "Audio"
+                    else -> "Best"
+                }
                 val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
                 val vSize = pickSizeBytes(f, tbr, duration)
                 val totalSize = if (paired != null && vSize > 0L && paired.sizeBytes > 0L) vSize + paired.sizeBytes else vSize
 
-                val displayFmt = "MP4"
+                val displayFmt = when {
+                    isStream -> "HLS"
+                    ext.isNotBlank() -> ext.uppercase(Locale.US)
+                    else -> "MEDIA"
+                }
                 val group = when {
                     isStream -> "Streams"
                     hasVideo -> "Video"
@@ -340,6 +373,7 @@ object YtDlpBridge {
                 map["quality"] = quality
                 map["codec"] = listOf(vcodec, effectiveAcodec).filter { it.isNotEmpty() && it != "none" }.joinToString(" / ")
                 map["sizeBytes"] = totalSize
+                map["partsCount"] = f.optJSONArray("fragments")?.length() ?: 0
                 map["url"] = directUrl
                 map["pageUrl"] = pageUrl
                 map["formatId"] = f.optString("format_id", "")
@@ -495,7 +529,10 @@ object YtDlpBridge {
         raw.replace(Regex("[/\\\\:*?\"<>|\\u0000-\\u001F]"), " ").replace(Regex("\\s+"), " ").trim().take(80)
 
     private fun pickUsefulStderr(stderr: String): String {
-        val lines = stderr.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && "ffmpeg-location" !in it }.toList()
+        val lines = stderr.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && "ffmpeg-location" !in it }
+            .toList()
         return (lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) } ?: lines.lastOrNull())?.take(160).orEmpty()
     }
 
@@ -527,15 +564,11 @@ object YtDlpBridge {
             val cookieFile = writeTempNetscapeCookieFile(appCtx, pageUrl, cookieHeader)
 
             try {
-                if (!initialized) {
-                    YoutubeDL.getInstance().init(appCtx)
-                    initialized = true
-                }
+                prepareEngine(appCtx)
 
                 fun runOnce(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
                     val req = YoutubeDLRequest(pageUrl).apply {
                         addOption("--no-playlist")
-                        addOption("--no-warnings")
                         addOption("--newline")
                         addOption("--continue")
                         addOption("--no-mtime")

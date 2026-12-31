@@ -1625,8 +1625,8 @@ class NdmFfi {
   }
 
   /// Exact port of OG NeoBrowserUrlResolver.kt + NeoSearchEngine.kt.
-  /// engineId: 0=DuckDuckGo, 1=Google, 2=Brave, 3=Bing, 4=Startpage.
-  static String resolveBrowserInput(String input, {int engineId = 0}) {
+  /// engineId: 1=Google.
+  static String resolveBrowserInput(String input, {int engineId = 1}) {
     _ensureLoaded();
     final fn = _fnResolveUrl;
     if (fn != null) {
@@ -1644,7 +1644,7 @@ class NdmFfi {
     final t = input.trim();
     if (t.startsWith('http://') || t.startsWith('https://')) return t;
     if (!t.contains(' ') && t.contains('.')) return 'https://$t';
-    return 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(t)}';
+    return 'https://www.google.com/search?q=${Uri.encodeQueryComponent(t)}';
   }
 
   static String? extractMediaQuality(String url) {

@@ -273,19 +273,25 @@ class _BrowserScreenState extends State<BrowserScreen> {
         for (final v in parsed.variants) {
           if (_grabbedMedia.any((m) => m.url == v.url)) continue;
           final kbps = (v.bandwidth / 1000).round();
+          final variantInfo = await _readHlsVariant(v.url, client);
+          final duration = variantInfo?.durationSec ?? 0;
+          final sizeBytes = duration > 0 && v.bandwidth > 0
+              ? (v.bandwidth * duration / 8).round()
+              : 0;
           additions.add(DemoGrabbedMedia(
             title: '${baseTitle.replaceAll('.m3u8', '')}_${v.resolution}',
             group: 'Streams',
             format: 'HLS',
             quality: v.resolution,
-            codec: kbps > 0 ? '${v.codecs} · ${kbps}k' : v.codecs,
-            sizeBytes: 0,
-            sizeLabel: 'HLS',
+            codec: kbps > 0 ? '${v.codecs} · ${kbps} kbps' : v.codecs,
+            sizeBytes: sizeBytes,
+            sizeLabel: sizeBytes > 0 ? _formatGrabberBytes(sizeBytes) : 'Size unknown',
             source: 'HLS',
             url: v.url,
             hasVideo: true,
             hasAudio: true,
             autoMerge: true,
+            partsCount: variantInfo?.segments.length ?? 0,
           ));
         }
         for (final a in parsed.audioTracks) {
@@ -315,6 +321,31 @@ class _BrowserScreenState extends State<BrowserScreen> {
     } finally {
       client.close(force: true);
     }
+  }
+
+  Future<HlsPlaylist?> _readHlsVariant(String url, HttpClient client) async {
+    try {
+      final request = await client.getUrl(Uri.parse(url));
+      final response = await request.close();
+      if (response.statusCode >= 400) {
+        await response.drain<void>();
+        return null;
+      }
+      final body = await utf8.decodeStream(response);
+      final parsed = NdmFfi.parseHlsPlaylist(body, url);
+      return parsed != null && !parsed.isMaster ? parsed : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  String _formatGrabberBytes(int bytes) {
+    const mb = 1024 * 1024;
+    const gb = mb * 1024;
+    if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(2)} GB';
+    if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(1)} MB';
+    if (bytes >= 1024) return '${(bytes / 1024).round()} KB';
+    return '$bytes B';
   }
 
   Future<void> _sniffPageMedia() async {
@@ -402,6 +433,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               ytDlpFormatId: m['formatId'] as String? ?? '',
               ytDlpAudioFormatId: m['pairedAudioFormatId'] as String? ?? '',
               ytDlpUsedCookies: m['usedCookies'] as bool? ?? false,
+              partsCount: (m['partsCount'] as num?)?.toInt() ?? 0,
             ),
           );
           added++;
@@ -1586,11 +1618,30 @@ class _GrabberSheetState extends State<_GrabberSheet> {
   final Set<String> _selectedUrls = {};
 
   List<DemoGrabbedMedia> get _items {
-    return widget.mediaList.where((m) {
+    final visible = widget.mediaList.where((m) {
       if (_hideVideoOnly && m.hasVideo && !m.hasAudio) return false;
       if (_filter == 'All') return true;
       return m.group == _filter;
     }).toList();
+    int formatRank(DemoGrabbedMedia m) {
+      final format = m.format.toLowerCase();
+      if (format.contains('hls') || format.contains('m3u8')) return 0;
+      if (format.contains('mp4') || format.contains('m4v')) return 1;
+      if (format.contains('webm')) return 2;
+      return 3;
+    }
+    int quality(DemoGrabbedMedia m) =>
+        int.tryParse(RegExp(r'(\d{3,4})p').firstMatch(m.quality)?.group(1) ?? '') ?? 0;
+    visible.sort((a, b) {
+      final byFormat = formatRank(a).compareTo(formatRank(b));
+      if (byFormat != 0) return byFormat;
+      final byCodec = a.codec.toLowerCase().compareTo(b.codec.toLowerCase());
+      if (byCodec != 0) return byCodec;
+      final byQuality = quality(b).compareTo(quality(a));
+      if (byQuality != 0) return byQuality;
+      return b.sizeBytes.compareTo(a.sizeBytes);
+    });
+    return visible;
   }
 
   Future<void> _rescan() async {
@@ -1625,9 +1676,14 @@ class _GrabberSheetState extends State<_GrabberSheet> {
       }
     } catch (e) {
       if (mounted) {
+        final message = e is PlatformException
+            ? (e.message?.trim().isNotEmpty == true
+                ? e.message!.trim()
+                : 'yt-dlp extraction failed')
+            : e.toString();
         setState(() {
           _ytRunning = false;
-          _ytStatus = 'yt-dlp error: $e';
+          _ytStatus = 'yt-dlp error: $message';
         });
       }
     }
@@ -1722,16 +1778,12 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                         ? _ytStatus
                         : (_scanning
                             ? 'Scanning DOM & HLS playlists…'
-                            : 'Extract with yt-dlp or scan page'),
+                            : 'Extract media formats with yt-dlp'),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                         color: p.textPrimary, fontSize: 12, fontWeight: FontWeight.w600),
                   ),
-                ),
-                TextButton(
-                  onPressed: _scanning ? null : _rescan,
-                  child: const Text('Scan'),
                 ),
                 FilledButton.tonal(
                   style: FilledButton.styleFrom(
@@ -1739,7 +1791,7 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                   ),
                   onPressed: widget.pageUrl.isEmpty ? null : _extractYtDlp,
-                  child: Text(_ytRunning ? 'Cancel' : 'yt-dlp'),
+                  child: Text(_ytRunning ? 'Cancel' : 'Extract'),
                 ),
               ],
             ),
@@ -1829,7 +1881,7 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                                       fontSize: 13)),
                               const SizedBox(height: 3),
                               Text(
-                                '${m.quality} • ${m.codec} • ${m.sizeLabel}',
+                                '${m.quality} • ${m.codec} • ${m.sizeLabel}${m.partsCount > 0 ? ' • ${m.partsCount} segments' : ''}',
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(color: p.textSecondary, fontSize: 11),

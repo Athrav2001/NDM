@@ -249,6 +249,7 @@ class DemoGrabbedMedia {
   final String ytDlpFormatId;
   final String ytDlpAudioFormatId;
   final bool ytDlpUsedCookies;
+  final int partsCount;
 
   const DemoGrabbedMedia({
     required this.title,
@@ -271,6 +272,7 @@ class DemoGrabbedMedia {
     this.ytDlpFormatId = '',
     this.ytDlpAudioFormatId = '',
     this.ytDlpUsedCookies = false,
+    this.partsCount = 0,
   });
 
   String get streamBadge {

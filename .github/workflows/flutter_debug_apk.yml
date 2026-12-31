@@ -86,6 +86,7 @@ jobs:
           cp android_glue/NdmAdBlocker.kt "$KDIR/NdmAdBlocker.kt"
           cp android_glue/NdmNativeWebView.kt "$KDIR/NdmNativeWebView.kt"
           cp android_glue/file_paths.xml flutter_app/android/app/src/main/res/xml/file_paths.xml
+          cp -R android_glue/res/. flutter_app/android/app/src/main/res/
 
           # Patch AndroidManifest.xml with permissions, FileProvider, ForegroundService, BootReceiver, BrowserAlias, and ACTION_SEND
           python3 - <<'PYEOF'
@@ -124,6 +125,8 @@ jobs:
                   android:enabled="true"
                   android:exported="true"
                   android:label="NDM Browser"
+                  android:icon="@mipmap/ic_browser_launcher"
+                  android:roundIcon="@mipmap/ic_browser_launcher_round"
                   android:targetActivity=".MainActivity">
                   <intent-filter>
                       <action android:name="android.intent.action.MAIN"/>

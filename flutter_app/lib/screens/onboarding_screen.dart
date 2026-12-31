@@ -21,7 +21,8 @@ class OnboardingScreen extends StatefulWidget {
 
 enum _PermWizardStep { initial, storage, notifications, done }
 
-class _OnboardingScreenState extends State<OnboardingScreen> {
+class _OnboardingScreenState extends State<OnboardingScreen>
+    with WidgetsBindingObserver {
   int _page = 0; // 0 = Welcome, 1 = Multi-step Permissions Wizard
   _PermWizardStep _permStep = _PermWizardStep.initial;
 
@@ -29,6 +30,37 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   bool _storageDenied = false;
   bool _notifGranted = false;
   bool _notifDenied = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        _page == 1 &&
+        _permStep == _PermWizardStep.storage) {
+      _refreshStoragePermission();
+    }
+  }
+
+  Future<void> _refreshStoragePermission() async {
+    final granted = await NdmAndroidBridge.isStoragePermissionGranted();
+    if (!mounted || _page != 1 || _permStep != _PermWizardStep.storage) return;
+    setState(() {
+      _storageGranted = granted;
+      _storageDenied = !granted;
+      if (granted) _permStep = _PermWizardStep.notifications;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
