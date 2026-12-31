@@ -36,14 +36,6 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pub-
 
-      - name: Cache Android NDK
-        uses: actions/cache@v4
-        with:
-          path: /usr/local/lib/android/sdk/ndk
-          key: ${{ runner.os }}-android-ndk-flutter-stable
-          restore-keys: |
-            ${{ runner.os }}-android-ndk-
-
       - name: Generate Android runner & configure NDM manifest
         shell: bash
         run: |
