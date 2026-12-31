@@ -113,6 +113,11 @@ class DemoDownload {
   int duplicateStrategy; // 0=AddNumbered, 1=Override, 2=Abort
   bool useFfmpegMp4Conversion;
   bool isMissingOnDisk;
+  String etag;
+  String lastModified;
+  String pairedAudioUrl;
+  String pairedAudioExt;
+  String pairedAudioHeaders;
 
   DemoDownload({
     required this.id,
@@ -149,6 +154,11 @@ class DemoDownload {
     this.duplicateStrategy = 0,
     this.useFfmpegMp4Conversion = true,
     this.isMissingOnDisk = false,
+    this.etag = '',
+    this.lastModified = '',
+    this.pairedAudioUrl = '',
+    this.pairedAudioExt = 'm4a',
+    this.pairedAudioHeaders = '',
   }) : addedAt = addedAt ?? DateTime.now();
 
   bool get isActiveStage =>
@@ -221,6 +231,10 @@ class DemoGrabbedMedia {
   final bool hasVideo;
   final bool hasAudio;
   final bool autoMerge;
+  final String headersRaw;
+  final String pairedAudioUrl;
+  final String pairedAudioExt;
+  final String pairedAudioHeaders;
 
   const DemoGrabbedMedia({
     required this.title,
@@ -235,6 +249,10 @@ class DemoGrabbedMedia {
     this.hasVideo = true,
     this.hasAudio = true,
     this.autoMerge = false,
+    this.headersRaw = '',
+    this.pairedAudioUrl = '',
+    this.pairedAudioExt = 'm4a',
+    this.pairedAudioHeaders = '',
   });
 
   String get streamBadge {

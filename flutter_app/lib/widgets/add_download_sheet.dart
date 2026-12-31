@@ -215,9 +215,43 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
     final data = await Clipboard.getData(Clipboard.kTextPlain);
     final text = data?.text?.trim() ?? '';
     if (text.isEmpty) return;
+
+    if (text.toLowerCase().startsWith('curl ')) {
+      final parsed = NdmFfi.parseCurl(text);
+      if (parsed != null) {
+        setState(() {
+          _urlCtrl.text = parsed.url;
+          if (parsed.headers.isNotEmpty) {
+            _extraConfig.headersRaw = parsed.headers.entries
+                .where((e) =>
+                    e.key.toLowerCase() != 'user-agent' &&
+                    e.key.toLowerCase() != 'referer')
+                .map((e) => '${e.key}: ${e.value}')
+                .join('\n');
+            final ua = parsed.headers.entries
+                .where((e) => e.key.toLowerCase() == 'user-agent')
+                .map((e) => e.value)
+                .firstOrNull;
+            final ref = parsed.headers.entries
+                .where((e) => e.key.toLowerCase() == 'referer')
+                .map((e) => e.value)
+                .firstOrNull;
+            if (ua != null) _extraConfig.userAgent = ua;
+            if (ref != null) _extraConfig.referer = ref;
+          }
+          if (parsed.user != null) _extraConfig.username = parsed.user!;
+          if (parsed.pass != null) _extraConfig.password = parsed.pass!;
+          _autoSelectCategory(parsed.url, _nameCtrl.text);
+        });
+        return;
+      }
+    }
+
+    final urls = NdmFfi.extractUrls(text);
+    final chosen = urls.isNotEmpty ? urls.first : text;
     setState(() {
-      _urlCtrl.text = text;
-      _autoSelectCategory(text, _nameCtrl.text);
+      _urlCtrl.text = chosen;
+      _autoSelectCategory(chosen, _nameCtrl.text);
     });
   }
 

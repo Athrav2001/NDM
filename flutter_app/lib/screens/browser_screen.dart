@@ -132,7 +132,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
           },
           onNavigationRequest: (NavigationRequest request) {
             final url = request.url;
-            if (_adBlockEnabled && NdmFfi.shouldBlockUrl(url)) {
+            if (_adBlockEnabled &&
+                NdmFfi.shouldBlockUrlEx(
+                  requestUrl: url,
+                  pageUrl: _activeTab.url,
+                  isMainFrame: request.isMainFrame,
+                )) {
               return NavigationDecision.prevent;
             }
             if (NdmFfi.classifyMediaUrl(url) != null) {
@@ -320,11 +325,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _navigateTo(String raw) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return;
-    final target = trimmed.contains('://')
-        ? trimmed
-        : (trimmed.contains('.') && !trimmed.contains(' ')
-            ? 'https://$trimmed'
-            : 'https://www.google.com/search?q=${Uri.encodeComponent(trimmed)}');
+    final target = NdmFfi.resolveBrowserInput(
+      trimmed,
+      engineId: NdmStorage.searchEngineId,
+    );
 
     final now = DateTime.now();
     final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -380,6 +384,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
               hasVideo: m['hasVideo'] as bool? ?? true,
               hasAudio: m['hasAudio'] as bool? ?? true,
               autoMerge: m['autoMerge'] as bool? ?? false,
+              headersRaw: m['headers'] as String? ?? '',
+              pairedAudioUrl: m['pairedAudioUrl'] as String? ?? '',
+              pairedAudioExt: m['pairedAudioExt'] as String? ?? 'm4a',
+              pairedAudioHeaders: m['pairedAudioHeaders'] as String? ?? '',
             ),
           );
           added++;

@@ -439,6 +439,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       etaLabel: '—',
       threads: NdmStorage.defaultThreads,
       folder: NdmStorage.defaultFolder,
+      headersRaw: media.headersRaw,
+      pairedAudioUrl: media.pairedAudioUrl,
+      pairedAudioExt: media.pairedAudioExt,
+      pairedAudioHeaders: media.pairedAudioHeaders,
       parts: const [],
     );
     _downloads.insert(0, item);

@@ -479,6 +479,11 @@ class NdmStorage {
           duplicateStrategy: m['duplicateStrategy'] as int? ?? 0,
           useFfmpegMp4Conversion: m['useFfmpegMp4Conversion'] as bool? ?? true,
           isMissingOnDisk: m['isMissingOnDisk'] as bool? ?? false,
+          etag: m['etag'] as String? ?? '',
+          lastModified: m['lastModified'] as String? ?? '',
+          pairedAudioUrl: m['pairedAudioUrl'] as String? ?? '',
+          pairedAudioExt: m['pairedAudioExt'] as String? ?? 'm4a',
+          pairedAudioHeaders: m['pairedAudioHeaders'] as String? ?? '',
           parts: rawParts
               .map((p) => DemoPart.fromJson(p as Map<String, dynamic>))
               .toList(),
@@ -488,6 +493,10 @@ class NdmStorage {
       return [];
     }
   }
+
+  static int get searchEngineId => _prefs?.getInt('ndm_search_engine_id') ?? 0;
+  static Future<void> setSearchEngineId(int v) async =>
+      await _prefs?.setInt('ndm_search_engine_id', v.clamp(0, 4));
 
   static Future<void> saveDownloads(List<DemoDownload> items) async {
     final encoded = jsonEncode(
@@ -522,6 +531,11 @@ class NdmStorage {
                 'duplicateStrategy': d.duplicateStrategy,
                 'useFfmpegMp4Conversion': d.useFfmpegMp4Conversion,
                 'isMissingOnDisk': d.isMissingOnDisk,
+                'etag': d.etag,
+                'lastModified': d.lastModified,
+                'pairedAudioUrl': d.pairedAudioUrl,
+                'pairedAudioExt': d.pairedAudioExt,
+                'pairedAudioHeaders': d.pairedAudioHeaders,
                 'parts': d.parts.map((p) => p.toJson()).toList(),
               })
           .toList(),

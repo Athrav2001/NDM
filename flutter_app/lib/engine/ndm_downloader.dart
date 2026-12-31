@@ -187,15 +187,16 @@ class NdmDownloadManager {
           break;
         } catch (e) {
           if (task.cancelled) break;
-          attempt++;
-          if (attempt <= maxRetries) {
+          final delayMs = NdmFfi.calcRetryDelayMs(attempt, maxRetries);
+          if (delayMs >= 0) {
+            attempt++;
             item.status = DownloadStatus.retrying;
             item.speedBps = 0;
             item.speedLabel = 'Retry $attempt/$maxRetries';
             item.etaLabel = '—';
             item.errorDetails = e.toString();
             onUpdate();
-            await Future<void>.delayed(Duration(milliseconds: (600 * attempt).clamp(600, 4000)));
+            await Future<void>.delayed(Duration(milliseconds: delayMs));
             continue;
           }
           rethrow;
@@ -221,7 +222,7 @@ class NdmDownloadManager {
       }
       _tasks.remove(item.id);
       _pumpPending();
-      if (_tasks.isEmpty) {
+      if (!NdmFfi.shouldKeepAliveService(activeDownloads: _tasks.length)) {
         NdmAndroidBridge.stopForegroundNotification();
       }
     }
@@ -259,6 +260,11 @@ class NdmDownloadManager {
     int totalBytes = 0;
     bool acceptRanges = false;
     DateTime? serverLastModified;
+    String newEtag = '';
+    String newLastMod = '';
+    String contentDisposition = '';
+    String contentType = '';
+    int headStatus = 0;
 
     final probeClient = _createClient(uri, item);
     task.clients.add(probeClient);
@@ -266,12 +272,16 @@ class NdmDownloadManager {
       final headReq = await probeClient.headUrl(uri);
       _applyHeaders(headReq, item);
       final headRes = await headReq.close();
+      headStatus = headRes.statusCode;
       totalBytes = headRes.contentLength > 0 ? headRes.contentLength : 0;
       acceptRanges = (headRes.headers.value('accept-ranges') ?? '').toLowerCase() == 'bytes';
-      final lm = headRes.headers.value(HttpHeaders.lastModifiedHeader);
-      if (lm != null) {
+      newEtag = headRes.headers.value(HttpHeaders.etagHeader) ?? '';
+      newLastMod = headRes.headers.value(HttpHeaders.lastModifiedHeader) ?? '';
+      contentDisposition = headRes.headers.value('content-disposition') ?? '';
+      contentType = headRes.headers.value(HttpHeaders.contentTypeHeader) ?? '';
+      if (newLastMod.isNotEmpty) {
         try {
-          serverLastModified = HttpDate.parse(lm);
+          serverLastModified = HttpDate.parse(newLastMod);
         } catch (_) {}
       }
       await headRes.drain<void>();
@@ -282,6 +292,65 @@ class NdmDownloadManager {
     }
 
     if (task.cancelled) return;
+
+    // Auto-extract filename from Content-Disposition (RFC 5987 + quoted) via C++20
+    if (item.progress == 0 && contentDisposition.isNotEmpty) {
+      final extracted = NdmFfi.extractFilenameFromDisposition(contentDisposition);
+      if (extracted != null && extracted.isNotEmpty) {
+        item.name = extracted;
+      }
+    }
+
+    // OG AndroidYtDlpFallbackHandler check
+    if (item.progress == 0 &&
+        headStatus > 0 &&
+        NdmFfi.shouldFallbackToYtDlp(
+          url: item.url,
+          httpStatus: headStatus,
+          contentType: contentType,
+        )) {
+      throw Exception('Webpage/protected media detected — use Browser yt-dlp Extract for this URL.');
+    }
+
+    // OG FileChangedException resume validation via C++20
+    if (item.progress > 0 &&
+        !NdmFfi.validateResumeMetadata(
+          oldEtag: item.etag,
+          newEtag: newEtag,
+          oldLastMod: item.lastModified,
+          newLastMod: newLastMod,
+          oldSize: item.sizeBytes,
+          newSize: totalBytes,
+        )) {
+      item.progress = 0;
+      item.parts = [];
+      final oldPart = File('${item.fullPath}.part');
+      if (await oldPart.exists()) {
+        try {
+          await oldPart.delete();
+        } catch (_) {}
+      }
+      final oldSegDir = Directory('${oldPart.path}_segs');
+      if (await oldSegDir.exists()) {
+        try {
+          await oldSegDir.delete(recursive: true);
+        } catch (_) {}
+      }
+    }
+
+    if (newEtag.isNotEmpty) item.etag = newEtag;
+    if (newLastMod.isNotEmpty) item.lastModified = newLastMod;
+
+    // OG NoSpaceInStorageException check via native POSIX statvfs()
+    if (totalBytes > 0) {
+      final freeBytes = NdmFfi.getFreeDiskBytes(item.folder);
+      final remaining = (totalBytes * (1.0 - item.progress)).round();
+      if (!NdmFfi.checkStorageSpace(requiredBytes: remaining, freeBytes: freeBytes)) {
+        throw Exception(
+          'Insufficient storage space (need ${formatBytes(remaining)}, free ${formatBytes(freeBytes)})',
+        );
+      }
+    }
 
     item.sizeBytes = totalBytes;
     item.totalLabel = totalBytes > 0 ? formatBytes(totalBytes) : 'Unknown';
@@ -310,6 +379,10 @@ class NdmDownloadManager {
         ? item.threads.clamp(1, 32)
         : 1;
 
+    if (threads == 1 && totalBytes > 0 && item.progress == 0) {
+      NdmFfi.preallocateFile(workFile.path, totalBytes);
+    }
+
     if (threads == 1) {
       await _downloadSingleStream(item, task, uri, workFile, totalBytes);
     } else {
@@ -335,13 +408,63 @@ class NdmDownloadManager {
       await workFile.rename(finalFile.path);
     }
 
+    // OG yt-dlp paired audio auto-download & FFmpeg A/V mux
+    File outputFile = finalFile;
+    if (item.pairedAudioUrl.isNotEmpty && !task.cancelled) {
+      item.status = DownloadStatus.audio;
+      item.speedLabel = 'Downloading audio…';
+      onUpdate();
+      final audioPath = '${finalFile.path}.paired.${item.pairedAudioExt.isNotEmpty ? item.pairedAudioExt : "m4a"}';
+      final audioFile = File(audioPath);
+      final ac = _createClient(Uri.parse(item.pairedAudioUrl), item);
+      task.clients.add(ac);
+      try {
+        final aReq = await ac.getUrl(Uri.parse(item.pairedAudioUrl));
+        for (final line in item.pairedAudioHeaders.split('\n')) {
+          final idx = line.indexOf(':');
+          if (idx > 0) {
+            aReq.headers.set(line.substring(0, idx).trim(), line.substring(idx + 1).trim());
+          }
+        }
+        final aRes = await aReq.close();
+        if (aRes.statusCode < 400) {
+          final aSink = audioFile.openWrite();
+          await aRes.pipe(aSink);
+        }
+      } finally {
+        ac.close(force: true);
+      }
+      if (!task.cancelled && await audioFile.exists() && await audioFile.length() > 0) {
+        item.status = DownloadStatus.merging;
+        item.speedLabel = 'Muxing A/V (FFmpeg)…';
+        onUpdate();
+        final dot = finalFile.path.lastIndexOf('.');
+        final base = dot > 0 ? finalFile.path.substring(0, dot) : finalFile.path;
+        final ext = (item.pairedAudioExt.toLowerCase() == 'm4a' || item.pairedAudioExt.toLowerCase() == 'aac')
+            ? 'mp4'
+            : 'mkv';
+        final muxedPath = '${base}_mux.$ext';
+        final ok = await NdmAndroidBridge.mergeVideoAndAudio(finalFile.path, audioFile.path, muxedPath);
+        try {
+          await audioFile.delete();
+        } catch (_) {}
+        if (ok && await File(muxedPath).exists()) {
+          try {
+            await finalFile.delete();
+          } catch (_) {}
+          outputFile = File(muxedPath);
+          item.name = outputFile.uri.pathSegments.last;
+        }
+      }
+    }
+
     if (NdmStorage.useServerLastModified && serverLastModified != null) {
       try {
-        await finalFile.setLastModified(serverLastModified);
+        await outputFile.setLastModified(serverLastModified);
       } catch (_) {}
     }
 
-    await _finalizeCompleted(item, finalFile, totalBytes);
+    await _finalizeCompleted(item, outputFile, totalBytes);
   }
 
   Future<void> _downloadSingleStream(
