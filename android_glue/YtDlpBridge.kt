@@ -493,4 +493,97 @@ object YtDlpBridge {
         val lines = stderr.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && "ffmpeg-location" !in it }.toList()
         return (lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) } ?: lines.lastOrNull())?.take(160).orEmpty()
     }
+
+    /**
+     * Exact port of OG AndroidYtDlpFallbackHandler.kt:
+     * Downloads media directly via bundled yt-dlp when direct HTTP fails (403 / YouTube / protected CDN).
+     */
+    fun downloadToFileAsync(
+        context: Context,
+        pageUrl: String,
+        outputPath: String,
+        userAgent: String?,
+        processId: String,
+        onProgress: (Float) -> Unit,
+        onSuccess: (String) -> Unit,
+        onError: (String) -> Unit,
+    ) {
+        executor.execute {
+            val appCtx = context.applicationContext
+            val outFile = File(outputPath)
+            outFile.parentFile?.mkdirs()
+            val isYt = isYouTubeUrl(pageUrl)
+            val cookieHeader = runCatching {
+                CookieManager.getInstance().getCookie(pageUrl)
+            }.getOrNull()
+            val cookieFile = writeTempNetscapeCookieFile(appCtx, pageUrl, cookieHeader)
+
+            try {
+                if (!initialized) {
+                    YoutubeDL.getInstance().init(appCtx)
+                    initialized = true
+                }
+
+                fun runOnce(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
+                    val req = YoutubeDLRequest(pageUrl).apply {
+                        addOption("--no-playlist")
+                        addOption("--no-warnings")
+                        addOption("--newline")
+                        addOption("--continue")
+                        addOption("--no-mtime")
+                        addOption("--retries", "3")
+                        addOption("--fragment-retries", "3")
+                        addOption("--socket-timeout", "15")
+                        addOption("--http-chunk-size", "10M")
+                        if (isYt) {
+                            addOption("--extractor-args", "youtube:skip=translated_subs")
+                        } else if (!userAgent.isNullOrBlank()) {
+                            addOption("--user-agent", userAgent)
+                        }
+                        if (useCookies && cookieFile != null) {
+                            addOption("--cookies", cookieFile.absolutePath)
+                        }
+                        addOption("-o", outFile.absolutePath)
+                    }
+                    return YoutubeDL.getInstance().execute(req, processId) { progress, _, _ ->
+                        if (progress >= 0f && progress <= 100f) {
+                            onProgress(progress)
+                        }
+                    }
+                }
+
+                var useCookies = !isYt && cookieFile != null
+                var resp = try {
+                    runOnce(useCookies)
+                } catch (e: Exception) {
+                    val msg = e.message.orEmpty()
+                    if ("ZipImportError" in msg || "bad local file header" in msg) {
+                        repairCorruptedBinary(appCtx)
+                        initialized = true
+                        runOnce(useCookies)
+                    } else if (isYt && cookieFile != null && ("403" in msg || "Sign in" in msg)) {
+                        useCookies = true
+                        runOnce(true)
+                    } else {
+                        throw e
+                    }
+                }
+
+                if ((!outFile.exists() || outFile.length() == 0L) && isYt && !useCookies && cookieFile != null) {
+                    resp = runOnce(true)
+                }
+
+                if (!outFile.exists() || outFile.length() == 0L) {
+                    val hint = pickUsefulStderr(resp.err.orEmpty())
+                    onError(hint.ifBlank { "yt-dlp fallback failed (output file missing)" })
+                    return@execute
+                }
+                onSuccess(outFile.absolutePath)
+            } catch (e: Exception) {
+                onError(e.message ?: "yt-dlp fallback download failed")
+            } finally {
+                runCatching { cookieFile?.delete() }
+            }
+        }
+    }
 }

@@ -301,7 +301,7 @@ class NdmDownloadManager {
       }
     }
 
-    // OG AndroidYtDlpFallbackHandler check
+    // OG AndroidYtDlpFallbackHandler: auto-download via bundled yt-dlp when HTTP hits protected/video host
     if (item.progress == 0 &&
         headStatus > 0 &&
         NdmFfi.shouldFallbackToYtDlp(
@@ -309,7 +309,27 @@ class NdmDownloadManager {
           httpStatus: headStatus,
           contentType: contentType,
         )) {
-      throw Exception('Webpage/protected media detected — use Browser yt-dlp Extract for this URL.');
+      item.status = DownloadStatus.downloading;
+      item.speedLabel = 'yt-dlp fallback…';
+      item.speedBps = 0;
+      onUpdate();
+      final outPath = NdmFfi.resolveDuplicatePath(item.folder, item.name, strategy: 0) ??
+          '${item.folder}/${item.name}';
+      final saved = await NdmAndroidBridge.downloadWithYtDlp(
+        url: item.url,
+        outputPath: outPath,
+        userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
+        processId: 'ndm_ytdlp_${item.id}',
+      );
+      if (saved != null && saved.isNotEmpty) {
+        final f = File(saved);
+        if (await f.exists()) {
+          item.name = f.uri.pathSegments.last;
+          await _finalizeCompleted(item, f, await f.length());
+          return;
+        }
+      }
+      throw Exception('yt-dlp fallback download failed.');
     }
 
     // OG FileChangedException resume validation via C++20

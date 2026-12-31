@@ -206,4 +206,21 @@ class NdmAndroidBridge {
       return false;
     }
   }
+
+  static Future<String?> downloadWithYtDlp({
+    required String url,
+    required String outputPath,
+    String? userAgent,
+    String processId = 'ndm_ytdlp_dl',
+  }) async {
+    return await _ch.invokeMethod<String>(
+      'ytdlpDownload',
+      {
+        'url': url,
+        'outputPath': outputPath,
+        'userAgent': userAgent,
+        'processId': processId,
+      },
+    );
+  }
 }

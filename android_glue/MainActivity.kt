@@ -272,6 +272,34 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "ytdlpDownload" -> {
+                    val url = call.argument<String>("url") ?: ""
+                    val outputPath = call.argument<String>("outputPath") ?: ""
+                    val ua = call.argument<String>("userAgent")
+                    val processId = call.argument<String>("processId") ?: "ndm_ytdlp_dl"
+                    YtDlpBridge.downloadToFileAsync(
+                        context = this,
+                        pageUrl = url,
+                        outputPath = outputPath,
+                        userAgent = ua,
+                        processId = processId,
+                        onProgress = { pct ->
+                            runOnUiThread {
+                                ch.invokeMethod(
+                                    "onYtDlpProgress",
+                                    mapOf("processId" to processId, "progress" to pct.toDouble())
+                                )
+                            }
+                        },
+                        onSuccess = { savedPath ->
+                            runOnUiThread { result.success(savedPath) }
+                        },
+                        onError = { msg ->
+                            runOnUiThread { result.error("YTDLP_DL_ERR", msg, null) }
+                        }
+                    )
+                }
+
                 "ffmpegRemuxToMp4" -> {
                     val input = call.argument<String>("inputPath") ?: ""
                     val output = call.argument<String>("outputPath") ?: ""
