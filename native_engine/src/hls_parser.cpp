@@ -153,6 +153,10 @@ int parse_playlist(const std::string& text, const std::string& base_url, std::st
     // Media playlist
     double total_sec = 0.0;
     bool encrypted = false;
+    long long media_seq = 0;
+    std::string key_method;
+    std::string key_uri;
+    std::string key_iv;
     std::string init_uri;
     std::vector<std::string> segments;
 
@@ -162,10 +166,16 @@ int parse_playlist(const std::string& text, const std::string& base_url, std::st
             auto comma = num.find(',');
             if (comma != std::string::npos) num = num.substr(0, comma);
             total_sec += std::strtod(num.c_str(), nullptr);
+        } else if (l.rfind("#EXT-X-MEDIA-SEQUENCE:", 0) == 0) {
+            media_seq = std::strtoll(l.substr(22).c_str(), nullptr, 10);
         } else if (l.rfind("#EXT-X-KEY:", 0) == 0) {
             std::string method = to_lower(extract_attr(l, "METHOD"));
             if (!method.empty() && method != "none") {
                 encrypted = true;
+                key_method = sanitize_field(extract_attr(l, "METHOD"));
+                std::string raw_uri = extract_attr(l, "URI");
+                if (!raw_uri.empty()) key_uri = resolve_url(base_url, raw_uri);
+                key_iv = sanitize_field(extract_attr(l, "IV"));
             }
         } else if (l.rfind("#EXT-X-MAP:", 0) == 0) {
             std::string uri = extract_attr(l, "URI");
@@ -179,6 +189,12 @@ int parse_playlist(const std::string& text, const std::string& base_url, std::st
 
     oss << "TYPE\tMEDIA\t" << static_cast<long long>(std::llround(total_sec)) << '\t'
         << (encrypted ? 1 : 0) << '\n';
+    if (media_seq > 0) {
+        oss << "SEQ\t" << media_seq << '\n';
+    }
+    if (!key_method.empty() && !key_uri.empty()) {
+        oss << "KEY\t" << key_method << '\t' << key_uri << '\t' << key_iv << '\n';
+    }
     if (!init_uri.empty()) {
         oss << "INIT\t" << init_uri << '\n';
     }

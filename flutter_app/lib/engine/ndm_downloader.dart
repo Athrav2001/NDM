@@ -608,8 +608,36 @@ class NdmDownloadManager {
       }
     }
 
+    List<int>? aesKey;
+    List<int>? explicitIv;
     if (parsed.encrypted) {
-      throw Exception('Encrypted HLS (#EXT-X-KEY) requires FFmpeg/decryption module.');
+      final method = (parsed.keyMethod ?? '').toUpperCase();
+      if (method != 'AES-128' || parsed.keyUri == null || parsed.keyUri!.isEmpty) {
+        throw Exception('Unsupported HLS encryption method: ${method.isEmpty ? "UNKNOWN" : method}');
+      }
+      final keyUri = Uri.parse(parsed.keyUri!);
+      final kc = _createClient(keyUri, item);
+      task.clients.add(kc);
+      try {
+        final req = await kc.getUrl(keyUri);
+        _applyHeaders(req, item);
+        final res = await req.close();
+        if (res.statusCode >= 400) throw HttpException('HLS key HTTP ${res.statusCode}');
+        final bytes = <int>[];
+        await for (final chunk in res) {
+          bytes.addAll(chunk);
+        }
+        if (bytes.length != 16) throw Exception('Invalid AES-128 key length: ${bytes.length}');
+        aesKey = bytes;
+      } finally {
+        kc.close(force: true);
+      }
+      if (parsed.keyIvHex != null && parsed.keyIvHex!.isNotEmpty) {
+        var hex = parsed.keyIvHex!.toLowerCase();
+        if (hex.startsWith('0x')) hex = hex.substring(2);
+        hex = hex.padLeft(32, '0');
+        explicitIv = List<int>.generate(16, (i) => int.parse(hex.substring(i * 2, i * 2 + 2), radix: 16));
+      }
     }
     if (parsed.segments.isEmpty) throw Exception('HLS playlist has 0 segments');
 
@@ -625,8 +653,10 @@ class NdmDownloadManager {
     final tmpDir = Directory('$finalPath.hls_tmp');
     if (!await tmpDir.exists()) await tmpDir.create(recursive: true);
 
+    final mediaSeq = parsed.mediaSequence;
+    final hasInit = parsed.initUrl != null;
     final urls = <String>[
-      if (parsed.initUrl != null) parsed.initUrl!,
+      if (hasInit) parsed.initUrl!,
       ...parsed.segments,
     ];
     final totalSegs = urls.length;
@@ -656,7 +686,9 @@ class NdmDownloadManager {
           _applyHeaders(req, item);
           final res = await req.close();
           if (res.statusCode >= 400) throw HttpException('Seg $idx HTTP ${res.statusCode}');
-          final sink = segFile.openWrite();
+          final encMode = aesKey != null && (!hasInit || idx > 0);
+          final writeTarget = encMode ? File('${tmpDir.path}/enc_$idx.bin') : segFile;
+          final sink = writeTarget.openWrite();
           await for (final chunk in res) {
             if (task.cancelled) break;
             sink.add(chunk);
@@ -664,6 +696,26 @@ class NdmDownloadManager {
           }
           await sink.flush();
           await sink.close();
+          if (encMode && !task.cancelled) {
+            final seqNum = mediaSeq + (hasInit ? idx - 1 : idx);
+            final iv = explicitIv ??
+                List<int>.generate(16, (i) {
+                  final shift = (15 - i) * 8;
+                  return shift < 64 ? ((seqNum >> shift) & 0xFF) : 0;
+                });
+            final decLen = NdmFfi.decryptAes128CbcFile(
+              inPath: writeTarget.path,
+              outPath: segFile.path,
+              key: aesKey,
+              iv: iv,
+            );
+            try {
+              await writeTarget.delete();
+            } catch (_) {}
+            if (decLen < 0) {
+              throw Exception('AES-128 decrypt failed for segment $idx (code $decLen)');
+            }
+          }
           doneSegs++;
 
           final elapsed = sw.elapsedMilliseconds;
@@ -694,14 +746,18 @@ class NdmDownloadManager {
     onUpdate();
 
     final finalFile = File(finalPath);
-    final outSink = finalFile.openWrite();
-    for (final sf in segFiles) {
-      if (await sf.exists()) {
-        await outSink.addStream(sf.openRead());
+    final partPaths = segFiles.where((f) => f.existsSync()).map((f) => f.path).toList();
+    final nativeBytes = NdmFfi.mergeSegmentFiles(finalFile.path, partPaths);
+    if (nativeBytes < 0) {
+      final outSink = finalFile.openWrite();
+      for (final sf in segFiles) {
+        if (await sf.exists()) {
+          await outSink.addStream(sf.openRead());
+        }
       }
+      await outSink.flush();
+      await outSink.close();
     }
-    await outSink.flush();
-    await outSink.close();
 
     try {
       await tmpDir.delete(recursive: true);

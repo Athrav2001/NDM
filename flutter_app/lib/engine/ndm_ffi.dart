@@ -215,6 +215,125 @@ typedef _EtaDart = int Function(
   int bytesPerSec,
 );
 
+typedef _AesDecryptFileC = ffi.Int64 Function(
+  ffi.Pointer<Utf8> inPath,
+  ffi.Pointer<Utf8> outPath,
+  ffi.Pointer<ffi.Uint8> key,
+  ffi.Pointer<ffi.Uint8> iv,
+);
+typedef _AesDecryptFileDart = int Function(
+  ffi.Pointer<Utf8> inPath,
+  ffi.Pointer<Utf8> outPath,
+  ffi.Pointer<ffi.Uint8> key,
+  ffi.Pointer<ffi.Uint8> iv,
+);
+
+typedef _AdBlockExC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> requestUrl,
+  ffi.Pointer<Utf8> pageUrl,
+  ffi.Int32 isMainFrame,
+);
+typedef _AdBlockExDart = int Function(
+  ffi.Pointer<Utf8> requestUrl,
+  ffi.Pointer<Utf8> pageUrl,
+  int isMainFrame,
+);
+
+typedef _ResolveUrlC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> input,
+  ffi.Int32 engineId,
+  ffi.Pointer<Utf8> outUrl,
+  ffi.Size outLen,
+);
+typedef _ResolveUrlDart = int Function(
+  ffi.Pointer<Utf8> input,
+  int engineId,
+  ffi.Pointer<Utf8> outUrl,
+  int outLen,
+);
+
+typedef _ValidateResumeC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> oldEtag,
+  ffi.Pointer<Utf8> newEtag,
+  ffi.Pointer<Utf8> oldLastMod,
+  ffi.Pointer<Utf8> newLastMod,
+  ffi.Int64 oldSize,
+  ffi.Int64 newSize,
+);
+typedef _ValidateResumeDart = int Function(
+  ffi.Pointer<Utf8> oldEtag,
+  ffi.Pointer<Utf8> newEtag,
+  ffi.Pointer<Utf8> oldLastMod,
+  ffi.Pointer<Utf8> newLastMod,
+  int oldSize,
+  int newSize,
+);
+
+typedef _FreeDiskC = ffi.Int64 Function(ffi.Pointer<Utf8> dirPath);
+typedef _FreeDiskDart = int Function(ffi.Pointer<Utf8> dirPath);
+
+typedef _CheckSpaceC = ffi.Int32 Function(
+  ffi.Int64 requiredBytes,
+  ffi.Int64 freeBytes,
+  ffi.Int64 safetyMarginBytes,
+);
+typedef _CheckSpaceDart = int Function(
+  int requiredBytes,
+  int freeBytes,
+  int safetyMarginBytes,
+);
+
+typedef _RetryDelayC = ffi.Int32 Function(
+  ffi.Int32 attemptIndex,
+  ffi.Int32 maxRetries,
+);
+typedef _RetryDelayDart = int Function(
+  int attemptIndex,
+  int maxRetries,
+);
+
+typedef _YtDlpFallbackC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> url,
+  ffi.Int32 httpStatus,
+  ffi.Pointer<Utf8> contentType,
+);
+typedef _YtDlpFallbackDart = int Function(
+  ffi.Pointer<Utf8> url,
+  int httpStatus,
+  ffi.Pointer<Utf8> contentType,
+);
+
+typedef _PreallocC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Int64 sizeBytes,
+);
+typedef _PreallocDart = int Function(
+  ffi.Pointer<Utf8> filePath,
+  int sizeBytes,
+);
+
+typedef _AtomicWriteC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> destPath,
+  ffi.Pointer<ffi.Uint8> content,
+  ffi.Size contentLen,
+);
+typedef _AtomicWriteDart = int Function(
+  ffi.Pointer<Utf8> destPath,
+  ffi.Pointer<ffi.Uint8> content,
+  int contentLen,
+);
+
+typedef _KeepAliveC = ffi.Int32 Function(
+  ffi.Int32 activeDownloads,
+  ffi.Int32 mergingCount,
+  ffi.Int32 ytdlpExtracting,
+);
+typedef _KeepAliveDart = int Function(
+  int activeDownloads,
+  int mergingCount,
+  int ytdlpExtracting,
+);
+
 class ClassifiedMedia {
   final String group; // Video / Audio / Streams / Files
   final String format; // MP4 / M4A / HLS / DASH / ZIP
@@ -267,6 +386,10 @@ class HlsPlaylist {
   final String? initUrl;
   final int durationSec;
   final bool encrypted;
+  final int mediaSequence;
+  final String? keyMethod;
+  final String? keyUri;
+  final String? keyIvHex;
 
   const HlsPlaylist({
     required this.isMaster,
@@ -276,6 +399,10 @@ class HlsPlaylist {
     this.initUrl,
     this.durationSec = 0,
     this.encrypted = false,
+    this.mediaSequence = 0,
+    this.keyMethod,
+    this.keyUri,
+    this.keyIvHex,
   });
 }
 
@@ -312,6 +439,20 @@ class NdmFfi {
   static _MergeSegsDart? _fnMergeSegs;
   static _EtaDart? _fnEta;
   static _StrToStrDart? _fnDefaultCats;
+  static _AesDecryptFileDart? _fnAesDecryptFile;
+  static _AdBlockExDart? _fnAdBlockEx;
+  static _ResolveUrlDart? _fnResolveUrl;
+  static _StrToStrDart? _fnMediaQuality;
+  static _ValidateResumeDart? _fnValidateResume;
+  static _FreeDiskDart? _fnFreeDisk;
+  static _CheckSpaceDart? _fnCheckSpace;
+  static _RetryDelayDart? _fnRetryDelay;
+  static _YtDlpFallbackDart? _fnYtDlpFallback;
+  static _PreallocDart? _fnPrealloc;
+  static _AtomicWriteDart? _fnAtomicWrite;
+  static _AdBlockDart? _fnFileExists;
+  static _KeepAliveDart? _fnKeepAlive;
+  static _StrToStrDart? _fnFaviconUrl;
 
   static bool get isLoaded {
     _ensureLoaded();
@@ -404,6 +545,48 @@ class NdmFfi {
             .asFunction();
         _fnDefaultCats = _lib!
             .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_default_categories_tsv')
+            .asFunction();
+        _fnAesDecryptFile = _lib!
+            .lookup<ffi.NativeFunction<_AesDecryptFileC>>('ndm_aes128_cbc_decrypt_file')
+            .asFunction();
+        _fnAdBlockEx = _lib!
+            .lookup<ffi.NativeFunction<_AdBlockExC>>('ndm_adblock_should_block_ex')
+            .asFunction();
+        _fnResolveUrl = _lib!
+            .lookup<ffi.NativeFunction<_ResolveUrlC>>('ndm_resolve_browser_input')
+            .asFunction();
+        _fnMediaQuality = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_extract_media_quality')
+            .asFunction();
+        _fnValidateResume = _lib!
+            .lookup<ffi.NativeFunction<_ValidateResumeC>>('ndm_validate_resume_metadata')
+            .asFunction();
+        _fnFreeDisk = _lib!
+            .lookup<ffi.NativeFunction<_FreeDiskC>>('ndm_get_free_disk_bytes')
+            .asFunction();
+        _fnCheckSpace = _lib!
+            .lookup<ffi.NativeFunction<_CheckSpaceC>>('ndm_check_storage_space')
+            .asFunction();
+        _fnRetryDelay = _lib!
+            .lookup<ffi.NativeFunction<_RetryDelayC>>('ndm_calc_retry_delay_ms')
+            .asFunction();
+        _fnYtDlpFallback = _lib!
+            .lookup<ffi.NativeFunction<_YtDlpFallbackC>>('ndm_should_fallback_to_ytdlp')
+            .asFunction();
+        _fnPrealloc = _lib!
+            .lookup<ffi.NativeFunction<_PreallocC>>('ndm_preallocate_file')
+            .asFunction();
+        _fnAtomicWrite = _lib!
+            .lookup<ffi.NativeFunction<_AtomicWriteC>>('ndm_atomic_write_file')
+            .asFunction();
+        _fnFileExists = _lib!
+            .lookup<ffi.NativeFunction<_AdBlockC>>('ndm_file_exists_on_disk')
+            .asFunction();
+        _fnKeepAlive = _lib!
+            .lookup<ffi.NativeFunction<_KeepAliveC>>('ndm_should_keep_alive_service')
+            .asFunction();
+        _fnFaviconUrl = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_favicon_url_for_page')
             .asFunction();
       }
     } catch (_) {
@@ -603,11 +786,21 @@ class NdmFfi {
       } else if (header.length >= 4 && header[1] == 'MEDIA') {
         final dur = int.tryParse(header[2]) ?? 0;
         final enc = header[3] == '1';
+        int mediaSeq = 0;
+        String? keyMethod;
+        String? keyUri;
+        String? keyIvHex;
         String? initUrl;
         final segs = <String>[];
         for (final line in lines.skip(1)) {
           final f = line.split('\t');
-          if (f[0] == 'INIT' && f.length >= 2) {
+          if (f[0] == 'SEQ' && f.length >= 2) {
+            mediaSeq = int.tryParse(f[1]) ?? 0;
+          } else if (f[0] == 'KEY' && f.length >= 3) {
+            keyMethod = f[1];
+            keyUri = f[2];
+            keyIvHex = f.length >= 4 && f[3].isNotEmpty ? f[3] : null;
+          } else if (f[0] == 'INIT' && f.length >= 2) {
             initUrl = f[1];
           } else if (f[0] == 'SEG' && f.length >= 2) {
             segs.add(f[1]);
@@ -619,6 +812,10 @@ class NdmFfi {
           initUrl: initUrl,
           durationSec: dur,
           encrypted: enc,
+          mediaSequence: mediaSeq,
+          keyMethod: keyMethod,
+          keyUri: keyUri,
+          keyIvHex: keyIvHex,
         );
       }
       return null;
@@ -991,6 +1188,244 @@ class NdmFfi {
       return list;
     } finally {
       calloc.free(pBase);
+      calloc.free(outBuf);
+    }
+  }
+
+  /// Decrypts an AES-128-CBC encrypted HLS segment file natively in C++20 with PKCS#7 unpadding.
+  /// Returns decrypted byte length >= 0, or negative on failure.
+  static int decryptAes128CbcFile({
+    required String inPath,
+    required String outPath,
+    required List<int> key,
+    required List<int> iv,
+  }) {
+    if (key.length != 16 || iv.length != 16) return -10;
+    _ensureLoaded();
+    final fn = _fnAesDecryptFile;
+    if (fn == null) return -100;
+    final pIn = inPath.toNativeUtf8();
+    final pOut = outPath.toNativeUtf8();
+    final pKey = calloc<ffi.Uint8>(16);
+    final pIv = calloc<ffi.Uint8>(16);
+    try {
+      for (var i = 0; i < 16; i++) {
+        pKey[i] = key[i];
+        pIv[i] = iv[i];
+      }
+      return fn(pIn, pOut, pKey, pIv);
+    } finally {
+      calloc.free(pIn);
+      calloc.free(pOut);
+      calloc.free(pKey);
+      calloc.free(pIv);
+    }
+  }
+
+  /// Exact port of OG AdBlocker.kt (first-party allow, parent-domain walk, static asset skip, 3rd-party markers).
+  static bool shouldBlockUrlEx({
+    required String requestUrl,
+    required String pageUrl,
+    bool isMainFrame = false,
+  }) {
+    _ensureLoaded();
+    final fn = _fnAdBlockEx;
+    if (fn == null) return shouldBlockUrl(requestUrl);
+    final pReq = requestUrl.toNativeUtf8();
+    final pPage = pageUrl.toNativeUtf8();
+    try {
+      return fn(pReq, pPage, isMainFrame ? 1 : 0) == 1;
+    } finally {
+      calloc.free(pReq);
+      calloc.free(pPage);
+    }
+  }
+
+  /// Exact port of OG NeoBrowserUrlResolver.kt + NeoSearchEngine.kt.
+  /// engineId: 0=DuckDuckGo, 1=Google, 2=Brave, 3=Bing, 4=Startpage.
+  static String resolveBrowserInput(String input, {int engineId = 0}) {
+    _ensureLoaded();
+    final fn = _fnResolveUrl;
+    if (fn != null) {
+      final pIn = input.toNativeUtf8();
+      final outBuf = calloc<ffi.Uint8>(4096).cast<Utf8>();
+      try {
+        if (fn(pIn, engineId, outBuf, 4096) == 0) {
+          return outBuf.toDartString();
+        }
+      } finally {
+        calloc.free(pIn);
+        calloc.free(outBuf);
+      }
+    }
+    final t = input.trim();
+    if (t.startsWith('http://') || t.startsWith('https://')) return t;
+    if (!t.contains(' ') && t.contains('.')) return 'https://$t';
+    return 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(t)}';
+  }
+
+  static String? extractMediaQuality(String url) {
+    _ensureLoaded();
+    final fn = _fnMediaQuality;
+    if (fn == null) return null;
+    final pIn = url.toNativeUtf8();
+    final outBuf = calloc<ffi.Uint8>(64).cast<Utf8>();
+    try {
+      if (fn(pIn, outBuf, 64) == 1) return outBuf.toDartString();
+      return null;
+    } finally {
+      calloc.free(pIn);
+      calloc.free(outBuf);
+    }
+  }
+
+  /// Exact port of OG FileChangedException resume validation.
+  /// Returns true if safe to resume, false if remote file changed.
+  static bool validateResumeMetadata({
+    String oldEtag = '',
+    String newEtag = '',
+    String oldLastMod = '',
+    String newLastMod = '',
+    int oldSize = 0,
+    int newSize = 0,
+  }) {
+    _ensureLoaded();
+    final fn = _fnValidateResume;
+    if (fn == null) return true;
+    final pOE = oldEtag.toNativeUtf8();
+    final pNE = newEtag.toNativeUtf8();
+    final pOL = oldLastMod.toNativeUtf8();
+    final pNL = newLastMod.toNativeUtf8();
+    try {
+      return fn(pOE, pNE, pOL, pNL, oldSize, newSize) == 0;
+    } finally {
+      calloc.free(pOE);
+      calloc.free(pNE);
+      calloc.free(pOL);
+      calloc.free(pNL);
+    }
+  }
+
+  /// Native POSIX statvfs() free disk space in bytes. Returns -1 if unavailable.
+  static int getFreeDiskBytes(String dirPath) {
+    _ensureLoaded();
+    final fn = _fnFreeDisk;
+    if (fn == null) return -1;
+    final pDir = dirPath.toNativeUtf8();
+    try {
+      return fn(pDir);
+    } finally {
+      calloc.free(pDir);
+    }
+  }
+
+  /// Exact port of OG NoSpaceInStorageException check.
+  static bool checkStorageSpace({
+    required int requiredBytes,
+    required int freeBytes,
+    int safetyMarginBytes = 10 * 1024 * 1024,
+  }) {
+    _ensureLoaded();
+    final fn = _fnCheckSpace;
+    if (fn == null) return true;
+    return fn(requiredBytes, freeBytes, safetyMarginBytes) == 1;
+  }
+
+  /// Exponential backoff retry delay in ms, or -1 if retries exhausted.
+  static int calcRetryDelayMs(int attemptIndex, int maxRetries) {
+    _ensureLoaded();
+    final fn = _fnRetryDelay;
+    if (fn == null) return attemptIndex < maxRetries ? 1000 : -1;
+    return fn(attemptIndex, maxRetries);
+  }
+
+  /// Exact port of OG AndroidYtDlpFallbackHandler check.
+  static bool shouldFallbackToYtDlp({
+    required String url,
+    required int httpStatus,
+    String contentType = '',
+  }) {
+    _ensureLoaded();
+    final fn = _fnYtDlpFallback;
+    if (fn == null) return false;
+    final pUrl = url.toNativeUtf8();
+    final pCt = contentType.toNativeUtf8();
+    try {
+      return fn(pUrl, httpStatus, pCt) == 1;
+    } finally {
+      calloc.free(pUrl);
+      calloc.free(pCt);
+    }
+  }
+
+  /// Exact port of OG SparseFile.kt / EmptyFileCreator.kt pre-allocation.
+  static bool preallocateFile(String filePath, int sizeBytes) {
+    _ensureLoaded();
+    final fn = _fnPrealloc;
+    if (fn == null) return false;
+    final pPath = filePath.toNativeUtf8();
+    try {
+      return fn(pPath, sizeBytes) == 0;
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  /// Exact port of OG TransactionalFileSaver.kt (.tmp -> fsync -> atomic rename).
+  static bool atomicWriteFile(String destPath, List<int> bytes) {
+    _ensureLoaded();
+    final fn = _fnAtomicWrite;
+    if (fn == null) return false;
+    final pPath = destPath.toNativeUtf8();
+    final pData = calloc<ffi.Uint8>(bytes.length);
+    try {
+      for (var i = 0; i < bytes.length; i++) {
+        pData[i] = bytes[i];
+      }
+      return fn(pPath, pData, bytes.length) == 0;
+    } finally {
+      calloc.free(pPath);
+      calloc.free(pData);
+    }
+  }
+
+  /// Fast POSIX stat() check for OG RemovedDownloadsFromDiskTracker.kt.
+  static bool fileExistsOnDisk(String filePath) {
+    _ensureLoaded();
+    final fn = _fnFileExists;
+    if (fn == null) return File(filePath).existsSync();
+    final pPath = filePath.toNativeUtf8();
+    try {
+      return fn(pPath) == 1;
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  /// Exact port of OG KeepAliveServiceReason.kt check.
+  static bool shouldKeepAliveService({
+    required int activeDownloads,
+    int mergingCount = 0,
+    int ytdlpExtracting = 0,
+  }) {
+    _ensureLoaded();
+    final fn = _fnKeepAlive;
+    if (fn == null) return activeDownloads > 0;
+    return fn(activeDownloads, mergingCount, ytdlpExtracting) == 1;
+  }
+
+  /// Computes <origin>/favicon.ico for OG BookmarkFavicon.kt.
+  static String? faviconUrlForPage(String pageUrl) {
+    _ensureLoaded();
+    final fn = _fnFaviconUrl;
+    if (fn == null) return null;
+    final pUrl = pageUrl.toNativeUtf8();
+    final outBuf = calloc<ffi.Uint8>(1024).cast<Utf8>();
+    try {
+      if (fn(pUrl, outBuf, 1024) == 0) return outBuf.toDartString();
+      return null;
+    } finally {
+      calloc.free(pUrl);
       calloc.free(outBuf);
     }
   }

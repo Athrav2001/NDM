@@ -6,10 +6,12 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 add_library(ndm_engine SHARED
+    src/aes128.cpp
     src/core_utils.cpp
     src/crypto_hash.cpp
     src/hls_parser.cpp
     src/ndm_engine.cpp
+    src/og_parity.cpp
 )
 
 target_include_directories(ndm_engine PUBLIC

@@ -223,6 +223,124 @@ NDM_API int32_t ndm_default_categories_tsv(
     size_t out_len
 );
 
+// AES-128-CBC decryption (zero-dependency, PKCS#7 optional) for HLS #EXT-X-KEY:METHOD=AES-128.
+// Returns plaintext byte length >= 0, or negative error code.
+NDM_API int64_t ndm_aes128_cbc_decrypt(
+    const uint8_t* data,
+    size_t data_len,
+    const uint8_t key[16],
+    const uint8_t iv[16],
+    uint8_t* out_data,
+    int32_t unpad_pkcs7
+);
+
+// Decrypts an encrypted HLS segment file to out_path using AES-128-CBC with PKCS#7 unpadding.
+NDM_API int64_t ndm_aes128_cbc_decrypt_file(
+    const char* in_path,
+    const char* out_path,
+    const uint8_t key[16],
+    const uint8_t iv[16]
+);
+
+// --- OG Parity Engine APIs (v2.3) ---
+
+// Exact port of OG AdBlocker.kt (first-party allow, parent-domain walk, static asset skip, 3rd-party URL markers).
+// Returns 1 if request_url should be blocked, 0 otherwise.
+NDM_API int32_t ndm_adblock_should_block_ex(
+    const char* request_url,
+    const char* page_url,
+    int32_t is_main_frame
+);
+
+// Exact port of OG NeoBrowserUrlResolver.kt + NeoSearchEngine.kt.
+// engine_id: 0=DuckDuckGo, 1=Google, 2=Brave, 3=Bing, 4=Startpage.
+NDM_API int32_t ndm_resolve_browser_input(
+    const char* input,
+    int32_t engine_id,
+    char* out_url,
+    size_t out_len
+);
+
+// Extracts media quality label (e.g. "2160p", "1080p", "720p", "320kbps") from URL/path.
+// Returns 1 if detected, 0 otherwise.
+NDM_API int32_t ndm_extract_media_quality(
+    const char* url,
+    char* out_buf,
+    size_t out_len
+);
+
+// Exact port of OG FileChangedException resume validation.
+// Returns 0 if safe to resume, 1 if remote file changed (must restart).
+NDM_API int32_t ndm_validate_resume_metadata(
+    const char* old_etag,
+    const char* new_etag,
+    const char* old_last_mod,
+    const char* new_last_mod,
+    int64_t old_size,
+    int64_t new_size
+);
+
+// Native POSIX statvfs() free disk space in bytes for dir_path. Returns -1 on error.
+NDM_API int64_t ndm_get_free_disk_bytes(const char* dir_path);
+
+// Exact port of OG NoSpaceInStorageException check.
+// Returns 1 if free_bytes >= required_bytes + safety_margin_bytes, 0 otherwise.
+NDM_API int32_t ndm_check_storage_space(
+    int64_t required_bytes,
+    int64_t free_bytes,
+    int64_t safety_margin_bytes
+);
+
+// Exponential backoff retry delay in ms for OG PartTooManyErrorException / auto-retry.
+// Returns delay_ms >= 0, or -1 if attempt_index >= max_retries.
+NDM_API int32_t ndm_calc_retry_delay_ms(
+    int32_t attempt_index,
+    int32_t max_retries
+);
+
+// Exact port of OG AndroidYtDlpFallbackHandler check.
+// Returns 1 if HTTP download failure should automatically fall back to yt-dlp.
+NDM_API int32_t ndm_should_fallback_to_ytdlp(
+    const char* url,
+    int32_t http_status,
+    const char* content_type
+);
+
+// Exact port of OG SparseFile.kt / EmptyFileCreator.kt pre-allocation.
+// Returns 0 on success, negative on error.
+NDM_API int32_t ndm_preallocate_file(
+    const char* file_path,
+    int64_t size_bytes
+);
+
+// Exact port of OG TransactionalFileSaver.kt (write .tmp -> fsync -> atomic rename).
+// Returns 0 on success, negative on error.
+NDM_API int32_t ndm_atomic_write_file(
+    const char* dest_path,
+    const uint8_t* content,
+    size_t content_len
+);
+
+// Fast POSIX stat() regular file existence check (OG RemovedDownloadsFromDiskTracker.kt).
+// Returns 1 if file exists, 0 otherwise.
+NDM_API int32_t ndm_file_exists_on_disk(const char* file_path);
+
+// Exact port of OG KeepAliveServiceReason.kt check.
+// Returns 1 if foreground service must stay alive, 0 otherwise.
+NDM_API int32_t ndm_should_keep_alive_service(
+    int32_t active_downloads,
+    int32_t merging_count,
+    int32_t ytdlp_extracting
+);
+
+// Computes <origin>/favicon.ico for OG BookmarkFavicon.kt.
+// Returns 0 on success, negative on invalid URL.
+NDM_API int32_t ndm_favicon_url_for_page(
+    const char* page_url,
+    char* out_url,
+    size_t out_len
+);
+
 #ifdef __cplusplus
 }
 #endif
