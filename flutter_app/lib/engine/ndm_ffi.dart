@@ -697,6 +697,7 @@ class NdmFfi {
   static _TwoStringIntDart? _fnPerHostMatch;
   static _SetCompletionCallbackDart? _fnSetCompletionCallback;
   static _DispatchCompletionDart? _fnDispatchCompletion;
+  static ffi.NativeCallable<_CompletionCallbackC>? _completionNativeCallable;
 
   static bool get isLoaded {
     _ensureLoaded();
@@ -2140,6 +2141,17 @@ class NdmFfi {
   static void setCompletionCallback(ffi.Pointer<ffi.NativeFunction<_CompletionCallbackC>> callback, [ffi.Pointer<ffi.Void>? userData]) {
     _ensureLoaded();
     _fnSetCompletionCallback?.call(callback, userData ?? ffi.nullptr);
+  }
+  static bool registerCompletionCallback(void Function(int eventKind, int objectId) callback) {
+    _ensureLoaded();
+    if (_fnSetCompletionCallback == null) return false;
+    _completionNativeCallable?.close();
+    final nativeCallback = ffi.NativeCallable<_CompletionCallbackC>.listener(
+      (eventKind, objectId, _) => callback(eventKind, objectId),
+    );
+    _completionNativeCallable = nativeCallback;
+    _fnSetCompletionCallback!(nativeCallback.nativeFunction, ffi.nullptr);
+    return true;
   }
   static void dispatchCompletionEvent(int eventKind, int objectId) {
     _ensureLoaded();

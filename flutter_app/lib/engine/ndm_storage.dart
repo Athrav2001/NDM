@@ -33,13 +33,22 @@ class StoredCategoryRule {
         'defaultFolder': defaultFolder,
       };
 
-  factory StoredCategoryRule.fromJson(Map<String, dynamic> m) => StoredCategoryRule(
-        name: m['name'] as String? ?? 'General',
-        iconIndex: m['iconIndex'] as int? ?? 27,
-        fileTypes: m['fileTypes'] as String? ?? '',
-        urlPatterns: m['urlPatterns'] as String? ?? '',
-        defaultFolder: m['defaultFolder'] as String? ?? '/storage/emulated/0/Download/NDM',
-      );
+  factory StoredCategoryRule.fromJson(Map<String, dynamic> m) {
+    final nativeFileTypes = m['acceptedFileTypes'];
+    final nativeUrlPatterns = m['acceptedUrlPatterns'];
+    final iconValue = m['iconIndex'] ?? m['icon'];
+    return StoredCategoryRule(
+      name: m['name'] as String? ?? 'General',
+      iconIndex: iconValue is int ? iconValue : int.tryParse(iconValue?.toString() ?? '') ?? 27,
+      fileTypes: nativeFileTypes is List
+          ? nativeFileTypes.map((e) => e.toString()).join(' ')
+          : m['fileTypes'] as String? ?? '',
+      urlPatterns: nativeUrlPatterns is List
+          ? nativeUrlPatterns.map((e) => e.toString()).join('\n')
+          : m['urlPatterns'] as String? ?? '',
+      defaultFolder: (m['defaultFolder'] ?? m['path']) as String? ?? '/storage/emulated/0/Download/NDM',
+    );
+  }
 }
 
 List<StoredCategoryRule> buildDefaultStoredCategories() => [
@@ -354,7 +363,10 @@ class NdmStorage {
   }
 
   static List<StoredCategoryRule> loadCategories() {
-    final raw = _readPreference(_kCategoriesJson);
+    final path = _nativePreferencePath(_kCategoriesJson);
+    final raw = path != null && NdmFfi.isLoaded
+        ? NdmFfi.readCategoriesJson(path) ?? _readPreference(_kCategoriesJson)
+        : _readPreference(_kCategoriesJson);
     if (raw == null || raw.isEmpty) return buildDefaultStoredCategories();
     try {
       final list = jsonDecode(raw) as List<dynamic>;
@@ -367,10 +379,35 @@ class NdmStorage {
   }
 
   static Future<void> saveCategories(List<StoredCategoryRule> items) async {
-    await _writePreference(
-      _kCategoriesJson,
-      jsonEncode(items.map((c) => c.toJson()).toList()),
-    );
+    final encoded = jsonEncode(items.asMap().entries.map((entry) {
+      final i = entry.key;
+      final category = entry.value;
+      return {
+        'id': i + 1,
+        'name': category.name,
+        'icon': category.iconIndex.toString(),
+        'path': category.defaultFolder,
+        'usePath': true,
+        'acceptedFileTypes': category.fileTypes
+            .split(RegExp(r'[\s,;]+'))
+            .where((value) => value.isNotEmpty)
+            .toList(),
+        'acceptedUrlPatterns': category.urlPatterns
+            .split(RegExp(r'[\n\r,;]+'))
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)
+            .toList(),
+        'items': <int>[],
+      };
+    }).toList());
+    final path = _nativePreferencePath(_kCategoriesJson);
+    if (path != null && NdmFfi.isLoaded) {
+      if (!NdmFfi.validateCategoriesJson(encoded) || !NdmFfi.writeCategoriesJson(path, encoded)) {
+        throw FileSystemException('Could not persist native categories', path);
+      }
+      return;
+    }
+    await _writePreference(_kCategoriesJson, encoded);
   }
 
   static String buildCategoryExtMapLines() {

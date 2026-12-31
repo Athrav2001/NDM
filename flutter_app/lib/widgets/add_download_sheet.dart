@@ -149,17 +149,39 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
     final probeName = name.trim().isNotEmpty
         ? name.trim()
         : url.trim().split('/').last.split('?').first;
-    final matched = NdmFfi.matchCategory(
-      probeName,
-      url.trim(),
-      NdmStorage.buildCategoryExtMapLines(),
-    );
-    if (matched != null) {
-      final rule = NdmStorage.findCategoryByName(matched);
-      if (rule != null) {
-        _selectedCategory = rule.name;
-        _selectedFolder = rule.defaultFolder;
+    StoredCategoryRule? rule;
+    if (NdmFfi.isLoaded) {
+      for (final candidate in _categories) {
+        final fileTypes = candidate.fileTypes
+            .split(RegExp(r'[\s,;]+'))
+            .where((value) => value.isNotEmpty)
+            .toList();
+        final urlPatterns = candidate.urlPatterns
+            .split(RegExp(r'[\n\r,;]+'))
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)
+            .toList();
+        if (NdmFfi.categoryAccepts(
+          filename: probeName,
+          url: url.trim(),
+          fileTypes: fileTypes,
+          urlPatterns: urlPatterns,
+        )) {
+          rule = candidate;
+          break;
+        }
       }
+    } else {
+      final matched = NdmFfi.matchCategory(
+        probeName,
+        url.trim(),
+        NdmStorage.buildCategoryExtMapLines(),
+      );
+      if (matched != null) rule = NdmStorage.findCategoryByName(matched);
+    }
+    if (rule != null) {
+      _selectedCategory = rule.name;
+      _selectedFolder = rule.defaultFolder;
     }
   }
 

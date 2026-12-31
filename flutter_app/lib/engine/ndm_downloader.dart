@@ -37,7 +37,13 @@ class NdmDownloadManager {
   NdmDownloadManager({
     required this.onUpdate,
     this.onCompleted,
-  });
+  }) {
+    _nativeCompletionEventsEnabled = NdmFfi.registerCompletionCallback((eventKind, objectId) {
+      if (eventKind != 1) return;
+      final item = _itemsById[objectId];
+      if (item != null) onCompleted?.call(item);
+    });
+  }
 
   final NdmVoidCallback onUpdate;
   final NdmCompletedCallback? onCompleted;
@@ -45,6 +51,7 @@ class NdmDownloadManager {
   final Map<int, _ActiveTask> _tasks = {};
   final List<DemoDownload> _pendingQueue = [];
   final Map<int, DemoDownload> _itemsById = {};
+  late final bool _nativeCompletionEventsEnabled;
 
   bool isRunning(int id) => _tasks.containsKey(id);
   int get activeCount => _tasks.length;
@@ -89,7 +96,8 @@ class NdmDownloadManager {
           .split(RegExp(r'[\s,;]+'))
           .where((p) => p.isNotEmpty)
           .toList();
-      final useProxy = NdmFfi.shouldUseProxy(targetUri.toString(), patterns);
+      final excludedByHost = NdmFfi.perHostSettingsMatch(targetUri.host, patterns) >= 0;
+      final useProxy = !excludedByHost && NdmFfi.shouldUseProxy(targetUri.toString(), patterns);
       if (useProxy) {
         if (proxy.type.toUpperCase() == 'SOCKS5') {
           throw Exception(
@@ -1283,7 +1291,11 @@ class NdmDownloadManager {
     } else if (item.onCompletion == 'Open Folder') {
       await NdmAndroidBridge.openFolder(item.folder);
     }
-    onCompleted?.call(item);
+    if (_nativeCompletionEventsEnabled) {
+      NdmFfi.dispatchCompletionEvent(1, item.id);
+    } else {
+      onCompleted?.call(item);
+    }
   }
 
   void _updateProgress(DemoDownload item, int received, int totalBytes, int bps) {
