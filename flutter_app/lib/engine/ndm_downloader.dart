@@ -1333,13 +1333,11 @@ class NdmDownloadManager {
         final item = _itemsById[id];
         if (item != null && NdmFfi.queueRemove(_queueId(item), id) == 1) {
           _persistNativeQueue(item);
-          if (item != null) {
-            item.status = DownloadStatus.paused;
-            item.speedBps = 0;
-            item.speedLabel = 'Paused';
-            item.etaLabel = '—';
-            onUpdate();
-          }
+          item.status = DownloadStatus.paused;
+          item.speedBps = 0;
+          item.speedLabel = 'Paused';
+          item.etaLabel = '—';
+          onUpdate();
         }
         if (item != null) _pumpNativeQueue(item);
         return;

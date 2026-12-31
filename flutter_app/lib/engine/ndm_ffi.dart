@@ -2146,9 +2146,10 @@ class NdmFfi {
     _ensureLoaded();
     if (_fnSetCompletionCallback == null) return false;
     _completionNativeCallable?.close();
-    final nativeCallback = ffi.NativeCallable<_CompletionCallbackC>.listener(
-      (eventKind, objectId, _) => callback(eventKind, objectId),
-    );
+    final _CompletionCallbackDart dartCallback =
+        (int eventKind, int objectId, ffi.Pointer<ffi.Void> _) =>
+            callback(eventKind, objectId);
+    final nativeCallback = ffi.NativeCallable<_CompletionCallbackC>.listener(dartCallback);
     _completionNativeCallable = nativeCallback;
     _fnSetCompletionCallback!(nativeCallback.nativeFunction, ffi.nullptr);
     return true;
