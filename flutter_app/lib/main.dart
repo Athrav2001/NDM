@@ -188,7 +188,11 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     );
   }
 
-  void _openAddSheet({bool initialBatch = false, String initialUrl = ''}) {
+  void _openAddSheet({
+    bool initialBatch = false,
+    String initialUrl = '',
+    String initialName = '',
+  }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -197,6 +201,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         queueNames: const ['Default'],
         initialBatch: initialBatch,
         initialUrl: initialUrl,
+        initialName: initialName,
         onAdd: ({
           required String url,
           required String name,
@@ -337,9 +342,17 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           onOpenAdBlock: _openAdBlock,
           onReturnHome: () => setState(() => _tab = 0),
           onDownloadGrabbed: (media) {
-            setState(() {
-              _addGrabbedMedia(media);
-              _tab = 0;
+            final ext = media.format.toLowerCase() == 'mp3'
+                ? 'mp3'
+                : (media.format.toLowerCase() == 'zip' ? 'zip' : 'mp4');
+            final fileName = '${media.title}.$ext';
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted) return;
+              _openAddSheet(
+                initialBatch: false,
+                initialUrl: media.url,
+                initialName: fileName,
+              );
             });
           },
           onDownloadBulk: (list) {

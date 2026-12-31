@@ -41,6 +41,7 @@ class AddDownloadSheet extends StatefulWidget {
   final List<String> queueNames;
   final bool initialBatch;
   final String initialUrl;
+  final String initialName;
   final void Function({
     required String url,
     required String name,
@@ -56,6 +57,7 @@ class AddDownloadSheet extends StatefulWidget {
     required this.onAdd,
     this.initialBatch = false,
     this.initialUrl = '',
+    this.initialName = '',
   });
 
   @override
@@ -65,7 +67,7 @@ class AddDownloadSheet extends StatefulWidget {
 class _AddDownloadSheetState extends State<AddDownloadSheet> {
   late bool _isBatch;
   late final TextEditingController _urlCtrl;
-  final _nameCtrl = TextEditingController();
+  late final TextEditingController _nameCtrl;
   double _threads = 8;
   late String _selectedQueue;
   List<String> _previewUrls = [];
@@ -76,6 +78,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
     super.initState();
     _isBatch = widget.initialBatch;
     _urlCtrl = TextEditingController(text: widget.initialUrl);
+    _nameCtrl = TextEditingController(text: widget.initialName);
     _selectedQueue = widget.queueNames.isNotEmpty ? widget.queueNames.first : 'Default';
     if (_isBatch && _urlCtrl.text.isNotEmpty) {
       _refreshPreview(_urlCtrl.text);
