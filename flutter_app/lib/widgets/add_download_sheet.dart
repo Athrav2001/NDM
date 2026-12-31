@@ -237,7 +237,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                 .map((e) => e.value)
                 .firstOrNull;
             if (ua != null) _extraConfig.userAgent = ua;
-            if (ref != null) _extraConfig.referer = ref;
+            if (ref != null) _extraConfig.downloadPage = ref;
           }
           if (parsed.user != null) _extraConfig.username = parsed.user!;
           if (parsed.pass != null) _extraConfig.password = parsed.pass!;

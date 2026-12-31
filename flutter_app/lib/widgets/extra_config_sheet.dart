@@ -12,6 +12,7 @@ class ExtraConfigData {
   String password;
   String userAgent;
   String downloadPage;
+  String headersRaw;
   bool useFfmpegMp4Conversion;
 
   ExtraConfigData({
@@ -24,6 +25,7 @@ class ExtraConfigData {
     this.password = '',
     this.userAgent = '',
     this.downloadPage = '',
+    this.headersRaw = '',
     this.useFfmpegMp4Conversion = true,
   });
 
@@ -37,6 +39,7 @@ class ExtraConfigData {
         password: password,
         userAgent: userAgent,
         downloadPage: downloadPage,
+        headersRaw: headersRaw,
         useFfmpegMp4Conversion: useFfmpegMp4Conversion,
       );
 }

@@ -306,7 +306,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 trailing: DropdownButton<int>(
                   value: NdmStorage.searchEngineId,
                   underline: const SizedBox.shrink(),
-                  dropdownColor: p.surfaceElevated,
+                  dropdownColor: p.surfaceAlt,
                   items: const [
                     DropdownMenuItem(value: 0, child: Text('DuckDuckGo')),
                     DropdownMenuItem(value: 1, child: Text('Google')),

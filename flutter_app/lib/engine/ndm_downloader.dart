@@ -823,7 +823,8 @@ class NdmDownloadManager {
           }
           await sink.flush();
           await sink.close();
-          if (encMode && !task.cancelled) {
+          final keyBytes = aesKey;
+          if (encMode && keyBytes != null && !task.cancelled) {
             final seqNum = mediaSeq + (hasInit ? idx - 1 : idx);
             final iv = explicitIv ??
                 List<int>.generate(16, (i) {
@@ -833,7 +834,7 @@ class NdmDownloadManager {
             final decLen = NdmFfi.decryptAes128CbcFile(
               inPath: writeTarget.path,
               outPath: segFile.path,
-              key: aesKey,
+              key: keyBytes,
               iv: iv,
             );
             try {
