@@ -445,14 +445,11 @@ class NdmDownloadManager {
 
   Future<File> _downloadWithYtDlpFallback(DemoDownload item, _ActiveTask task) async {
     final pageUrl = item.ytDlpPageUrl.trim().isNotEmpty ? item.ytDlpPageUrl : item.url;
-    final formatIds = [item.ytDlpFormatId, item.ytDlpAudioFormatId]
-        .where((value) => value.trim().isNotEmpty)
-        .join('+');
     final targetPath = NdmFfi.resolveDuplicatePath(item.folder, item.name, strategy: 0) ?? item.fullPath;
     final target = File(targetPath);
-    final tempPath = '${target.path}.ndm-ytdlp-${item.id}';
-    final temp = File(tempPath);
     final processId = 'ndm_ytdlp_${item.id}';
+    final videoTemp = File('${target.path}.ndm-ytdlp-${item.id}.video');
+    final audioTemp = File('${target.path}.ndm-ytdlp-${item.id}.audio');
     task.ytDlpProcessId = processId;
     item.useYtDlpFallback = true;
     item.status = DownloadStatus.downloading;
@@ -462,38 +459,83 @@ class NdmDownloadManager {
     item.etaLabel = '—';
     onUpdate();
     try {
-      final savedPath = await NdmAndroidBridge.downloadWithYtDlp(
-        url: pageUrl,
-        outputPath: tempPath,
-        userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
-        headersRaw: item.headersRaw,
-        formatId: formatIds.isEmpty ? null : formatIds,
-        preferCookies: item.ytDlpUsedCookies,
-        processId: processId,
-        onProgress: (percent) {
+      Future<void> downloadFormat({required String path, required String id, required String currentProcessId, required String headersRaw, required double progressStart, required double progressScale}) async {
+        final savedPath = await NdmAndroidBridge.downloadWithYtDlp(
+          url: pageUrl,
+          outputPath: path,
+          userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
+          headersRaw: headersRaw,
+          formatId: id.isEmpty ? null : id,
+          preferCookies: item.ytDlpUsedCookies,
+          processId: currentProcessId,
+          onProgress: (percent) {
           if (task.cancelled) return;
-          item.progress = (percent / 100).clamp(0.0, 0.999);
-          item.speedLabel = 'yt-dlp ${percent.toStringAsFixed(0)}%';
+          item.progress = ((progressStart + percent * progressScale) / 100).clamp(0.0, 0.999);
+          item.speedLabel = currentProcessId.endsWith('_audio')
+              ? 'yt-dlp audio ${percent.toStringAsFixed(0)}%'
+              : 'yt-dlp ${percent.toStringAsFixed(0)}%';
           onUpdate();
-        },
-      );
-      if (task.cancelled) throw const _DownloadCancelled();
-      if (savedPath == null || savedPath.isEmpty) {
-        throw Exception('yt-dlp fallback did not return an output file.');
+          },
+        );
+        if (task.cancelled) throw const _DownloadCancelled();
+        if (savedPath == null || savedPath.isEmpty) {
+          throw Exception('yt-dlp fallback did not return an output file.');
+        }
+        final downloaded = File(savedPath);
+        if (!await downloaded.exists() || await downloaded.length() <= 0) {
+          throw Exception('yt-dlp finished without producing a file.');
+        }
       }
-      final downloaded = File(savedPath);
-      if (!await downloaded.exists() || await downloaded.length() <= 0) {
-        throw Exception('yt-dlp finished without producing a file.');
+
+      final audioFormatId = item.ytDlpAudioFormatId.trim();
+      if (item.ytDlpFormatId.trim().isNotEmpty && audioFormatId.isNotEmpty) {
+        await downloadFormat(
+          path: audioTemp.path,
+          id: audioFormatId,
+          currentProcessId: '${processId}_audio',
+          headersRaw: item.pairedAudioHeaders.isNotEmpty ? item.pairedAudioHeaders : item.headersRaw,
+          progressStart: 0,
+          progressScale: 50,
+        );
+        await downloadFormat(
+          path: videoTemp.path,
+          id: item.ytDlpFormatId.trim(),
+          currentProcessId: processId,
+          headersRaw: item.headersRaw,
+          progressStart: 50,
+          progressScale: 50,
+        );
+        item.status = DownloadStatus.merging;
+        item.speedLabel = 'Muxing A/V (FFmpeg)…';
+        item.progress = 0.99;
+        onUpdate();
+        final merged = await NdmAndroidBridge.mergeVideoAndAudio(
+          videoTemp.path,
+          audioTemp.path,
+          target.path,
+          isMp4: target.path.toLowerCase().endsWith('.mp4'),
+        );
+        if (!merged || !await target.exists() || await target.length() <= 0) {
+          throw Exception('Could not mux yt-dlp video and audio with FFmpeg.');
+        }
+        try { await videoTemp.delete(); } catch (_) {}
+        try { await audioTemp.delete(); } catch (_) {}
+      } else {
+        await downloadFormat(
+          path: videoTemp.path,
+          id: item.ytDlpFormatId.trim(),
+          currentProcessId: processId,
+          headersRaw: item.headersRaw,
+          progressStart: 0,
+          progressScale: 100,
+        );
+        if (await target.exists()) await target.delete();
+        await videoTemp.rename(target.path);
       }
-      if (await target.exists()) await target.delete();
-      await downloaded.rename(target.path);
       item.name = target.uri.pathSegments.last;
       return target;
     } finally {
       task.ytDlpProcessId = null;
-      if (await temp.exists()) {
-        try { await temp.delete(); } catch (_) {}
-      }
     }
   }
 
@@ -1409,7 +1451,10 @@ class NdmDownloadManager {
       task.cancelled = true;
       NdmFfi.cancelHttpDownload(id);
       final ytDlpProcessId = task.ytDlpProcessId;
-      if (ytDlpProcessId != null) NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);
+      if (ytDlpProcessId != null) {
+        NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);
+        NdmAndroidBridge.cancelYtDlpDownload('${ytDlpProcessId}_audio');
+      }
       task.deletePartOnCancel = NdmStorage.deletePartialOnCancel;
       for (final c in task.clients) {
         try {
@@ -1423,7 +1468,10 @@ class NdmDownloadManager {
     if (task == null) return;
     task.cancelled = true;
     final ytDlpProcessId = task.ytDlpProcessId;
-    if (ytDlpProcessId != null) NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);
+    if (ytDlpProcessId != null) {
+      NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);
+      NdmAndroidBridge.cancelYtDlpDownload('${ytDlpProcessId}_audio');
+    }
     task.deletePartOnCancel = NdmStorage.deletePartialOnCancel;
     for (final c in task.clients) {
       try {
