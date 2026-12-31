@@ -1,5 +1,5 @@
 name: neo_downloader_2
-description: "Neo Downloader 2 — Modern Flutter UI redesign (Minimal Mono, Violet Glass, Daylight Light)"
+description: "Neo Downloader 2 — Flutter (Dart) UI + C++20 Engine"
 publish_to: "none"
 version: 2.0.0+1
 
@@ -10,6 +10,9 @@ dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.8
+  ffi: ^2.1.3
+  path_provider: ^2.1.4
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:

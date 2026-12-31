@@ -57,17 +57,17 @@ class DemoDownload {
   DownloadStatus status;
   MediaCategory category;
   final String queueName;
-  final double progress;
-  final int sizeBytes;
-  final String downloadedLabel;
-  final String totalLabel;
-  final String speedLabel;
-  final String etaLabel;
-  final String resumeSupport; // Yes / No / Preparing
+  double progress;
+  int sizeBytes;
+  String downloadedLabel;
+  String totalLabel;
+  String speedLabel;
+  String etaLabel;
+  String resumeSupport; // Yes / No / Preparing
   int threads;
   final DateTime addedAt;
-  final String? errorDetails;
-  final List<DemoPart> parts;
+  String? errorDetails;
+  List<DemoPart> parts;
   String folder;
 
   DemoDownload({

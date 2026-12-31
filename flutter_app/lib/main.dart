@@ -2,6 +2,8 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'engine/ndm_downloader.dart';
+import 'engine/ndm_storage.dart';
 import 'models/demo_models.dart';
 import 'screens/adblock_screen.dart';
 import 'screens/browser_screen.dart';
@@ -11,7 +13,9 @@ import 'screens/settings_screen.dart';
 import 'theme/neo_themes.dart';
 import 'widgets/add_download_sheet.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await NdmStorage.init();
   runApp(const NdmApp());
 }
 
@@ -23,10 +27,10 @@ class NdmApp extends StatefulWidget {
 }
 
 class _NdmAppState extends State<NdmApp> with WidgetsBindingObserver {
-  bool _showOnboarding = true;
-  bool _autoSystemTheme = true;
-  NeoThemePreset _manualPreset = NeoThemePreset.violetGlass;
-  NeoThemePreset _preferredDarkPreset = NeoThemePreset.violetGlass;
+  late bool _showOnboarding;
+  late bool _autoSystemTheme;
+  late NeoThemePreset _manualPreset;
+  late NeoThemePreset _preferredDarkPreset;
   Brightness _systemBrightness = Brightness.dark;
 
   @override
@@ -34,6 +38,10 @@ class _NdmAppState extends State<NdmApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _systemBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    _showOnboarding = !NdmStorage.isOnboardingDone;
+    _autoSystemTheme = NdmStorage.autoSystemTheme;
+    _manualPreset = NdmStorage.manualPreset;
+    _preferredDarkPreset = NdmStorage.preferredDarkPreset;
   }
 
   @override
@@ -71,22 +79,37 @@ class _NdmAppState extends State<NdmApp> with WidgetsBindingObserver {
               onPresetChanged: (preset) {
                 setState(() {
                   _manualPreset = preset;
+                  NdmStorage.setManualPreset(preset);
                   if (preset != NeoThemePreset.daylightLight) {
                     _preferredDarkPreset = preset;
+                    NdmStorage.setPreferredDarkPreset(preset);
                   } else {
                     _autoSystemTheme = false;
+                    NdmStorage.setAutoSystemTheme(false);
                   }
                 });
               },
-              onFinished: () => setState(() => _showOnboarding = false),
+              onFinished: () {
+                NdmStorage.setOnboardingDone(true);
+                setState(() => _showOnboarding = false);
+              },
             )
           : NdmHomeShell(
               autoSystemTheme: _autoSystemTheme,
               manualPreset: _manualPreset,
               preferredDarkPreset: _preferredDarkPreset,
-              onAutoChanged: (v) => setState(() => _autoSystemTheme = v),
-              onManualPresetChanged: (p) => setState(() => _manualPreset = p),
-              onPreferredDarkChanged: (p) => setState(() => _preferredDarkPreset = p),
+              onAutoChanged: (v) {
+                NdmStorage.setAutoSystemTheme(v);
+                setState(() => _autoSystemTheme = v);
+              },
+              onManualPresetChanged: (p) {
+                NdmStorage.setManualPreset(p);
+                setState(() => _manualPreset = p);
+              },
+              onPreferredDarkChanged: (p) {
+                NdmStorage.setPreferredDarkPreset(p);
+                setState(() => _preferredDarkPreset = p);
+              },
               onOpenOnboarding: () => setState(() => _showOnboarding = true),
             ),
     );
@@ -121,7 +144,30 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   // 0: Home, 1: Browser, 2: Menu/Settings
   int _tab = 0;
   int _nextId = 100;
-  final List<DemoDownload> _downloads = buildInitialDemoDownloads();
+  late final List<DemoDownload> _downloads;
+  late final NdmDownloadManager _manager;
+
+  @override
+  void initState() {
+    super.initState();
+    _downloads = NdmStorage.loadDownloads();
+    for (final d in _downloads) {
+      if (d.id >= _nextId) _nextId = d.id + 1;
+    }
+    _manager = NdmDownloadManager(
+      onUpdate: () {
+        if (mounted) setState(() {});
+        NdmStorage.saveDownloads(_downloads);
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _manager.pauseAll();
+    NdmStorage.saveDownloads(_downloads);
+    super.dispose();
+  }
 
   void _openAddMenu() {
     showModalBottomSheet(
@@ -220,32 +266,30 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                   : (u.split('/').last.split('?').first.isNotEmpty
                       ? u.split('/').last.split('?').first
                       : 'download_$_nextId.bin');
-              _downloads.insert(
-                0,
-                DemoDownload(
-                  id: _nextId++,
-                  name: derived,
-                  url: u,
-                  kind: u.toLowerCase().contains('.m3u8') ? 'HLS' : 'HTTP',
-                  status: DownloadStatus.downloading,
-                  category: guessCategory(derived),
-                  queueName: queueName,
-                  progress: 0.08,
-                  sizeBytes: 54525952,
-                  downloadedLabel: '4.2 MB',
-                  totalLabel: '52.0 MB',
-                  speedLabel: '8.1 MB/s',
-                  etaLabel: '6s',
-                  threads: threads,
-                  parts: List.generate(
-                    threads.clamp(1, 8),
-                    (i) => DemoPart(index: i + 1, progress: 0.08, active: true),
-                  ),
-                ),
+              final item = DemoDownload(
+                id: _nextId++,
+                name: derived,
+                url: u,
+                kind: u.toLowerCase().contains('.m3u8') ? 'HLS' : 'HTTP',
+                status: DownloadStatus.downloading,
+                category: guessCategory(derived),
+                queueName: queueName,
+                progress: 0.0,
+                sizeBytes: 0,
+                downloadedLabel: '0 B',
+                totalLabel: '—',
+                speedLabel: 'Connecting…',
+                etaLabel: '—',
+                threads: threads,
+                folder: NdmStorage.defaultFolder,
+                parts: const [],
               );
+              _downloads.insert(0, item);
+              _manager.startDownload(item);
             }
             _tab = 0;
           });
+          NdmStorage.saveDownloads(_downloads);
         },
       ),
     );
@@ -315,28 +359,41 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           onOpenBrowser: () => setState(() => _tab = 1),
           onOpenSettings: () => setState(() => _tab = 2),
           onStopAll: () {
+            _manager.pauseAll();
             setState(() {
               for (final d in _downloads) {
                 if (d.status == DownloadStatus.downloading ||
                     d.status == DownloadStatus.audio ||
                     d.status == DownloadStatus.merging) {
                   d.status = DownloadStatus.paused;
+                  d.speedLabel = 'Paused';
                 }
               }
             });
+            NdmStorage.saveDownloads(_downloads);
           },
           onDeleteBulkMode: _handleBulkDelete,
           onTogglePause: (item) {
-            setState(() {
-              if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
-                item.status = DownloadStatus.downloading;
-              } else if (item.status != DownloadStatus.completed) {
+            if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
+              _manager.startDownload(item);
+            } else if (item.status != DownloadStatus.completed) {
+              _manager.pauseDownload(item.id);
+              setState(() {
                 item.status = DownloadStatus.paused;
-              }
-            });
+                item.speedLabel = 'Paused';
+              });
+              NdmStorage.saveDownloads(_downloads);
+            }
           },
-          onRemove: (item) => setState(() => _downloads.remove(item)),
-          onRename: (item, newName) => setState(() => item.name = newName),
+          onRemove: (item) {
+            _manager.pauseDownload(item.id);
+            setState(() => _downloads.remove(item));
+            NdmStorage.saveDownloads(_downloads);
+          },
+          onRename: (item, newName) {
+            setState(() => item.name = newName);
+            NdmStorage.saveDownloads(_downloads);
+          },
         ),
       1 => BrowserScreen(
           onOpenAdBlock: _openAdBlock,

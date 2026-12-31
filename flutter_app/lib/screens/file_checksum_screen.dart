@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../engine/ndm_ffi.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
@@ -57,19 +58,22 @@ class _FileChecksumScreenState extends State<FileChecksumScreen> {
         if (e.item.status != DownloadStatus.completed) {
           e.status = 'DownloadNotFinished';
         } else {
-          e.calculated = switch (_algorithm) {
-            'MD5' => '5eb63bbbe01eeed093cb22bb8f5acdc3',
-            'SHA-1' => '2aae6c35c94fcfb415dbe95f408b9ce91ee846ed',
-            'SHA-512' => '309ecc489c12d6eb4cc40f50c902f2b4d0ed77ee511a7c7a9bcd3ca86d4cd86f',
-            _ => 'b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9',
-          };
-          e.progress = 1.0;
-          if (e.saved == null || e.saved!.isEmpty) {
-            e.status = 'Done';
+          final fullPath = '${e.item.folder}/${e.item.name}';
+          final hash = NdmFfi.computeFileChecksum(fullPath, _algorithm);
+          if (hash == null) {
+            e.calculated = null;
+            e.status = 'FileNotFound';
+            e.progress = 0.0;
           } else {
-            e.status = e.saved!.toLowerCase() == e.calculated!.toLowerCase()
-                ? 'Matches'
-                : 'NotMatches';
+            e.calculated = hash;
+            e.progress = 1.0;
+            if (e.saved == null || e.saved!.isEmpty) {
+              e.status = 'Done';
+            } else {
+              e.status = e.saved!.toLowerCase() == e.calculated!.toLowerCase()
+                  ? 'Matches'
+                  : 'NotMatches';
+            }
           }
         }
       }

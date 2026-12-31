@@ -44,7 +44,7 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-android-ndk-
 
-      - name: Generate Android runner & set app name NDM
+      - name: Generate Android runner & configure NDM manifest
         shell: bash
         run: |
           if [ ! -d "flutter_app/android" ]; then
@@ -54,6 +54,28 @@ jobs:
           fi
           MANIFEST="flutter_app/android/app/src/main/AndroidManifest.xml"
           sed -i 's/android:label="[^"]*"/android:label="NDM"/g' "$MANIFEST"
+          if ! grep -q "android.permission.INTERNET" "$MANIFEST"; then
+            sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>\n    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>\n    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>\n    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n    <application|' "$MANIFEST"
+          fi
+
+      - name: Build C++20 native engine (arm64-v8a)
+        shell: bash
+        run: |
+          NDK_DIR=$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
+          if [ -z "$NDK_DIR" ]; then
+            echo "No preinstalled NDK found in /usr/local/lib/android/sdk/ndk"
+            exit 1
+          fi
+          echo "Using NDK: $NDK_DIR"
+          cmake -S native_engine -B build_native \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK_DIR/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release
+          cmake --build build_native -j
+          mkdir -p flutter_app/android/app/src/main/jniLibs/arm64-v8a
+          cp build_native/libndm_engine.so flutter_app/android/app/src/main/jniLibs/arm64-v8a/libndm_engine.so
+          ls -lh flutter_app/android/app/src/main/jniLibs/arm64-v8a/libndm_engine.so
 
       - name: Get Flutter dependencies
         working-directory: flutter_app

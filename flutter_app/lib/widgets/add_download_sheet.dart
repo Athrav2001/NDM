@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../engine/ndm_ffi.dart';
 import '../models/demo_models.dart';
 import '../screens/categories_screen.dart';
 import '../theme/neo_themes.dart';
@@ -165,13 +166,16 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
       return expandBatchPattern(template);
     }
     if (!_batchRangeValid) return [];
-    final step = _batchTo >= _batchFrom ? 1 : -1;
-    final list = <String>[];
-    for (int i = 0; i < _batchCount; i++) {
-      final n = _batchFrom + i * step;
-      list.add(template.replaceAll('*', _formatBatchNum(n)));
-    }
-    return list;
+    final mode = _wildcardLengthMode == 'Auto'
+        ? 0
+        : (_wildcardLengthMode == 'Unspecified' ? 1 : 2);
+    return NdmFfi.expandBatchWildcard(
+      template,
+      fromVal: _batchFrom,
+      toVal: _batchTo,
+      lenMode: mode,
+      customLen: _customWildcardLen,
+    );
   }
 
   Future<void> _pasteFromClipboard() async {
