@@ -18,19 +18,23 @@ class OnboardingScreen extends StatefulWidget {
   State<OnboardingScreen> createState() => _OnboardingScreenState();
 }
 
+enum _PermWizardStep { initial, storage, notifications, done }
+
 class _OnboardingScreenState extends State<OnboardingScreen> {
-  int _step = 0;
-  String _language = 'English';
-  bool _notifGranted = true;
+  int _page = 0; // 0 = Welcome, 1 = Multi-step Permissions Wizard
+  _PermWizardStep _permStep = _PermWizardStep.initial;
+
   bool _storageGranted = false;
-  bool _batteryGranted = false;
+  bool _storageDenied = false;
+  bool _notifGranted = false;
+  bool _notifDenied = false;
 
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
     return Scaffold(
       body: SafeArea(
-        child: _step == 0 ? _buildWelcome(p) : _buildPermissions(p),
+        child: _page == 0 ? _buildWelcome(p) : _buildPermissionsWizard(p),
       ),
     );
   }
@@ -71,44 +75,6 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                   style: TextStyle(color: p.textSecondary, fontSize: 15),
                 ),
                 const SizedBox(height: 22),
-                NeoCard(
-                  borderRadius: NeoRadii.defaultRounded,
-                  onTap: () {
-                    setState(() {
-                      _language = _language == 'English' ? 'Hinglish' : 'English';
-                    });
-                  },
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        decoration: BoxDecoration(
-                          color: p.accentSoft,
-                          borderRadius: BorderRadius.circular(NeoRadii.iconTile),
-                        ),
-                        child: Icon(Icons.translate_rounded, color: p.accentBright),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Language',
-                                style: TextStyle(
-                                    color: p.textPrimary,
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w700)),
-                            Text(_language,
-                                style: TextStyle(color: p.textSecondary, fontSize: 12.5)),
-                          ],
-                        ),
-                      ),
-                      Icon(Icons.chevron_right_rounded, color: p.textSecondary),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 16),
                 NeoCard(
                   borderRadius: NeoRadii.defaultRounded,
                   child: Column(
@@ -195,7 +161,10 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                 height: 52,
                 child: FilledButton(
                   style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                  onPressed: () => setState(() => _step = 1),
+                  onPressed: () => setState(() {
+                    _page = 1;
+                    _permStep = _PermWizardStep.initial;
+                  }),
                   child: const Text('Next', style: TextStyle(fontWeight: FontWeight.w700)),
                 ),
               ),
@@ -206,7 +175,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
     );
   }
 
-  Widget _buildPermissions(NeoPalette p) {
+  Widget _buildPermissionsWizard(NeoPalette p) {
+    final stepIndex = _permStep.index; // 0..3
     return Column(
       children: [
         Padding(
@@ -215,113 +185,224 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               IconButton(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                onPressed: () => setState(() => _step = 0),
+                onPressed: () {
+                  setState(() {
+                    if (_permStep == _PermWizardStep.initial) {
+                      _page = 0;
+                    } else {
+                      _permStep = _PermWizardStep.values[stepIndex - 1];
+                    }
+                  });
+                },
                 icon: Icon(Icons.arrow_back_rounded, color: p.textPrimary),
               ),
               Text(
                 'Permissions',
-                style: TextStyle(
-                    color: p.textPrimary, fontSize: 20, fontWeight: FontWeight.w800),
+                style: TextStyle(color: p.textPrimary, fontSize: 20, fontWeight: FontWeight.w800),
               ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListView(
-            padding: const EdgeInsets.all(20),
-            children: [
-              _permCard(
-                p,
-                icon: Icons.notifications_outlined,
-                title: 'Notifications',
-                reason: 'Show live progress & pause/resume controls',
-                granted: _notifGranted,
-                onAction: () => setState(() => _notifGranted = true),
-              ),
-              const SizedBox(height: 12),
-              _permCard(
-                p,
-                icon: Icons.folder_outlined,
-                title: 'Storage Access',
-                reason: 'Save downloaded videos, music & archives',
-                granted: _storageGranted,
-                onAction: () => setState(() => _storageGranted = true),
-              ),
-              const SizedBox(height: 12),
-              _permCard(
-                p,
-                icon: Icons.battery_saver_outlined,
-                title: 'Battery Optimization',
-                reason: 'Keep large downloads running in background',
-                granted: _batteryGranted,
-                onAction: () => setState(() => _batteryGranted = true),
-              ),
+              const Spacer(),
+              NeoBadge(label: 'STEP ${stepIndex + 1}/4', color: p.accentBright),
             ],
           ),
         ),
         Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-          child: SizedBox(
-            width: double.infinity,
-            height: 52,
-            child: FilledButton(
-              style: FilledButton.styleFrom(shape: const StadiumBorder()),
-              onPressed: widget.onFinished,
-              child: const Text('Continue', style: TextStyle(fontWeight: FontWeight.w700)),
+          padding: const EdgeInsets.symmetric(horizontal: 20),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(NeoRadii.pill),
+            child: LinearProgressIndicator(
+              value: (stepIndex + 1) / 4,
+              minHeight: 4,
+              backgroundColor: p.surfaceAlt,
+              color: p.accent,
             ),
           ),
+        ),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: switch (_permStep) {
+                _PermWizardStep.initial => _wizardCard(
+                    p,
+                    icon: Icons.security_rounded,
+                    color: p.accentBright,
+                    title: 'Permissions Setup',
+                    description:
+                        'NDM needs Storage access to save your files and optional Notifications permission to show live download progress.',
+                    badge: 'READY',
+                  ),
+                _PermWizardStep.storage => _wizardCard(
+                    p,
+                    icon: Icons.folder_outlined,
+                    color: _storageGranted
+                        ? p.statusCompleted
+                        : (_storageDenied ? p.statusError : p.statusMerging),
+                    title: 'Storage Access',
+                    description: _storageDenied
+                        ? 'Storage permission was denied. Open app Settings to allow file access so NDM can save downloads.'
+                        : 'Required to save downloaded videos, music, APKs, and archives directly to your chosen folder.',
+                    badge: _storageGranted
+                        ? 'GRANTED'
+                        : (_storageDenied ? 'DENIED' : 'REQUIRED'),
+                  ),
+                _PermWizardStep.notifications => _wizardCard(
+                    p,
+                    icon: Icons.notifications_outlined,
+                    color: _notifGranted
+                        ? p.statusCompleted
+                        : (_notifDenied ? p.statusError : p.accentBright),
+                    title: 'Notifications',
+                    description: _notifDenied
+                        ? 'Notifications were denied. You can enable them later in Android Settings for live speed & pause controls.'
+                        : 'Optional — lets NDM show live progress bars, speeds, and pause/resume actions while downloading.',
+                    badge: _notifGranted
+                        ? 'GRANTED'
+                        : (_notifDenied ? 'DENIED' : 'OPTIONAL'),
+                  ),
+                _PermWizardStep.done => _wizardCard(
+                    p,
+                    icon: Icons.check_circle_outline_rounded,
+                    color: p.statusCompleted,
+                    title: "You're All Set!",
+                    description:
+                        'Storage and notification preferences are configured. Battery optimization can be adjusted anytime inside Settings.',
+                    badge: 'DONE',
+                  ),
+              },
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+          child: _buildWizardButtons(p),
         ),
       ],
     );
   }
 
-  Widget _permCard(
+  Widget _wizardCard(
     NeoPalette p, {
     required IconData icon,
+    required Color color,
     required String title,
-    required String reason,
-    required bool granted,
-    required VoidCallback onAction,
+    required String description,
+    required String badge,
   }) {
     return NeoCard(
-      borderRadius: NeoRadii.defaultRounded,
-      child: Row(
+      borderRadius: NeoRadii.card,
+      padding: const EdgeInsets.all(24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
-            width: 48,
-            height: 48,
+            width: 68,
+            height: 68,
             decoration: BoxDecoration(
-              color: (granted ? p.statusCompleted : p.accent).withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(NeoRadii.iconTile),
+              color: color.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(22),
             ),
-            child: Icon(icon, color: granted ? p.statusCompleted : p.accentBright),
+            child: Icon(icon, color: color, size: 34),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title,
-                    style: TextStyle(
-                        color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700)),
-                const SizedBox(height: 2),
-                Text(reason, style: TextStyle(color: p.textSecondary, fontSize: 12)),
-                const SizedBox(height: 6),
-                NeoBadge(
-                  label: granted ? 'GRANTED' : 'REQUIRED',
-                  color: granted ? p.statusCompleted : p.statusMerging,
-                ),
-              ],
-            ),
+          const SizedBox(height: 16),
+          NeoBadge(label: badge, color: color),
+          const SizedBox(height: 12),
+          Text(
+            title,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: p.textPrimary, fontSize: 22, fontWeight: FontWeight.w800),
           ),
-          if (!granted)
-            FilledButton.tonal(
-              style: FilledButton.styleFrom(shape: const StadiumBorder()),
-              onPressed: onAction,
-              child: const Text('Allow'),
-            ),
+          const SizedBox(height: 8),
+          Text(
+            description,
+            textAlign: TextAlign.center,
+            style: TextStyle(color: p.textSecondary, fontSize: 13.5, height: 1.4),
+          ),
         ],
       ),
     );
+  }
+
+  Widget _buildWizardButtons(NeoPalette p) {
+    switch (_permStep) {
+      case _PermWizardStep.initial:
+        return SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: FilledButton(
+            style: FilledButton.styleFrom(shape: const StadiumBorder()),
+            onPressed: () => setState(() => _permStep = _PermWizardStep.storage),
+            child: const Text('Start Setup'),
+          ),
+        );
+      case _PermWizardStep.storage:
+        return Column(
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: FilledButton(
+                style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                onPressed: () {
+                  setState(() {
+                    _storageGranted = true;
+                    _storageDenied = false;
+                    _permStep = _PermWizardStep.notifications;
+                  });
+                },
+                child: Text(_storageDenied ? 'Open Settings' : 'Grant Storage Access'),
+              ),
+            ),
+            if (!_storageDenied)
+              TextButton(
+                onPressed: () => setState(() => _storageDenied = true),
+                child: const Text('Simulate Deny'),
+              ),
+          ],
+        );
+      case _PermWizardStep.notifications:
+        return Column(
+          children: [
+            SizedBox(
+              width: double.infinity,
+              height: 52,
+              child: FilledButton(
+                style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                onPressed: () {
+                  setState(() {
+                    _notifGranted = true;
+                    _notifDenied = false;
+                    _permStep = _PermWizardStep.done;
+                  });
+                },
+                child: Text(_notifDenied ? 'Open Settings' : 'Allow Notifications'),
+              ),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (!_notifDenied)
+                  TextButton(
+                    onPressed: () => setState(() => _notifDenied = true),
+                    child: const Text('Simulate Deny'),
+                  ),
+                TextButton(
+                  onPressed: () => setState(() => _permStep = _PermWizardStep.done),
+                  child: const Text('Skip'),
+                ),
+              ],
+            ),
+          ],
+        );
+      case _PermWizardStep.done:
+        return SizedBox(
+          width: double.infinity,
+          height: 52,
+          child: FilledButton(
+            style: FilledButton.styleFrom(shape: const StadiumBorder()),
+            onPressed: widget.onFinished,
+            child: const Text('Get Started', style: TextStyle(fontWeight: FontWeight.w700)),
+          ),
+        );
+    }
   }
 }

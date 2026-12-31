@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/active_now_carousel.dart';
@@ -6,7 +7,8 @@ import '../widgets/download_detail_sheet.dart';
 import '../widgets/edit_download_sheet.dart';
 import '../widgets/neo_card.dart';
 import '../widgets/neo_dialogs.dart';
-import 'per_host_settings_screen.dart';
+import 'categories_screen.dart';
+import 'file_checksum_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final List<DemoDownload> downloads;
@@ -58,6 +60,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }).toList();
   }
 
+  List<DemoDownload> get _selectedDownloads =>
+      widget.downloads.where((d) => _selectedIds.contains(d.id)).toList();
+
   void _openDetail(DemoDownload item) {
     showModalBottomSheet(
       context: context,
@@ -67,25 +72,29 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         item: item,
         onTogglePause: () => widget.onTogglePause(item),
         onRemove: () => _confirmDelete(item),
-        onRename: () {
-          showModalBottomSheet(
-            context: context,
-            isScrollControlled: true,
-            backgroundColor: Colors.transparent,
-            builder: (_) => EditDownloadSheet(
-              item: item,
-              onSave: ({
-                required String name,
-                required String url,
-                required String folder,
-                required int threads,
-                required int speedLimitKb,
-                required String headers,
-              }) {
-                widget.onRename(item, name);
-              },
-            ),
-          );
+        onRename: () => _openEdit(item),
+      ),
+    );
+  }
+
+  void _openEdit(DemoDownload item) {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => EditDownloadSheet(
+        item: item,
+        onSave: ({
+          required String name,
+          required String url,
+          required String folder,
+          required int threads,
+          required int speedLimitKb,
+          required String headers,
+        }) {
+          item.folder = folder;
+          item.threads = threads;
+          widget.onRename(item, name);
         },
       ),
     );
@@ -97,6 +106,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       widget.onRemove(item);
       setState(() => _selectedIds.remove(item.id));
     }
+  }
+
+  void _showSnack(String msg) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
   }
 
   void _openMainMenuSheet() {
@@ -148,12 +163,26 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 ),
                 const Divider(height: 1),
                 ListTile(
-                  leading: Icon(Icons.dns_outlined, color: p.accentBright),
-                  title: const Text('Per-Host Settings'),
+                  leading: Icon(Icons.category_outlined, color: p.accentBright),
+                  title: const Text('Categories'),
+                  subtitle: const Text('Auto-sort rules, icons & folders'),
                   onTap: () {
                     Navigator.pop(ctx);
                     Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const PerHostSettingsScreen()),
+                      MaterialPageRoute(builder: (_) => const CategoriesScreen()),
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.verified_user_outlined, color: p.statusCompleted),
+                  title: const Text('File Checksum'),
+                  subtitle: const Text('Verify MD5, SHA-1, SHA-256 or SHA-512'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => FileChecksumScreen(items: widget.downloads),
+                      ),
                     );
                   },
                 ),
@@ -329,6 +358,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   _statusChip('Active', DownloadStatus.downloading),
                   _statusChip('Audio', DownloadStatus.audio),
                   _statusChip('Merging', DownloadStatus.merging),
+                  _statusChip('Retrying', DownloadStatus.retrying),
                   _statusChip('Paused', DownloadStatus.paused),
                   _statusChip('Done', DownloadStatus.completed),
                   _statusChip('Failed', DownloadStatus.failed),
@@ -542,37 +572,145 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   Widget _buildMultiSelectHeader(NeoPalette p, List<DemoDownload> items) {
+    final selected = _selectedDownloads;
     return Row(
       children: [
         _circleIconBtn(p, Icons.close_rounded, () => setState(() => _selectedIds.clear())),
-        const SizedBox(width: 10),
-        Text(
-          '${_selectedIds.length} selected',
-          style: TextStyle(color: p.textPrimary, fontSize: 17, fontWeight: FontWeight.w700),
-        ),
-        const Spacer(),
-        TextButton(
-          onPressed: () {
-            setState(() {
-              if (_selectedIds.length == items.length) {
-                _selectedIds.clear();
-              } else {
-                _selectedIds.addAll(items.map((e) => e.id));
-              }
-            });
-          },
-          child: const Text('All'),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            '${_selectedIds.length} selected',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p.textPrimary, fontSize: 16, fontWeight: FontWeight.w700),
+          ),
         ),
         IconButton(
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          tooltip: 'Resume',
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
           onPressed: () {
-            final toDelete = widget.downloads.where((d) => _selectedIds.contains(d.id)).toList();
+            for (final d in selected) {
+              if (d.status == DownloadStatus.paused || d.status == DownloadStatus.failed) {
+                widget.onTogglePause(d);
+              }
+            }
+            _showSnack('Resumed ${selected.length} item(s)');
+          },
+          icon: Icon(Icons.play_arrow_rounded, color: p.statusCompleted),
+        ),
+        IconButton(
+          tooltip: 'Pause',
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+          onPressed: () {
+            for (final d in selected) {
+              if (d.isActiveStage && d.status != DownloadStatus.paused) {
+                widget.onTogglePause(d);
+              }
+            }
+            _showSnack('Paused ${selected.length} item(s)');
+          },
+          icon: Icon(Icons.pause_rounded, color: p.statusMerging),
+        ),
+        IconButton(
+          tooltip: 'Delete',
+          constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+          onPressed: () {
+            final toDelete = selected.toList();
             for (final d in toDelete) {
               widget.onRemove(d);
             }
             setState(() => _selectedIds.clear());
           },
           icon: Icon(Icons.delete_outline_rounded, color: p.statusError),
+        ),
+        PopupMenuButton<String>(
+          icon: Icon(Icons.more_vert_rounded, color: p.textPrimary),
+          onSelected: (v) {
+            final first = selected.isNotEmpty ? selected.first : null;
+            switch (v) {
+              case 'all':
+                setState(() => _selectedIds.addAll(items.map((e) => e.id)));
+                break;
+              case 'inside':
+                final idxs = <int>[];
+                for (int i = 0; i < items.length; i++) {
+                  if (_selectedIds.contains(items[i].id)) idxs.add(i);
+                }
+                if (idxs.length >= 2) {
+                  setState(() {
+                    for (int i = idxs.first; i <= idxs.last; i++) {
+                      _selectedIds.add(items[i].id);
+                    }
+                  });
+                }
+                break;
+              case 'invert':
+                setState(() {
+                  for (final it in items) {
+                    if (_selectedIds.contains(it.id)) {
+                      _selectedIds.remove(it.id);
+                    } else {
+                      _selectedIds.add(it.id);
+                    }
+                  }
+                });
+                break;
+              case 'props':
+                if (first != null) _openDetail(first);
+                break;
+              case 'open':
+                _showSnack('Open file (demo UI)');
+                break;
+              case 'share':
+                _showSnack('Share ${selected.length} item(s) (demo UI)');
+                break;
+              case 'redownload':
+                _showSnack('Re-download queued (demo UI)');
+                break;
+              case 'category':
+                Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const CategoriesScreen()),
+                );
+                break;
+              case 'copy_link':
+                if (first != null) {
+                  Clipboard.setData(ClipboardData(text: selected.map((e) => e.url).join('\n')));
+                  _showSnack('Copied ${selected.length} link(s)');
+                }
+                break;
+              case 'copy_curl':
+                if (first != null) {
+                  Clipboard.setData(ClipboardData(text: 'curl -L -O "${first.url}"'));
+                  _showSnack('Copied as cURL');
+                }
+                break;
+              case 'edit':
+                if (first != null) _openEdit(first);
+                break;
+              case 'checksum':
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => FileChecksumScreen(items: selected),
+                  ),
+                );
+                break;
+            }
+          },
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'all', child: Text('Select All')),
+            PopupMenuItem(value: 'inside', child: Text('Select Inside')),
+            PopupMenuItem(value: 'invert', child: Text('Invert Selection')),
+            PopupMenuDivider(),
+            PopupMenuItem(value: 'props', child: Text('Show Properties')),
+            PopupMenuItem(value: 'open', child: Text('Open File')),
+            PopupMenuItem(value: 'share', child: Text('Share')),
+            PopupMenuItem(value: 'redownload', child: Text('Re-download')),
+            PopupMenuItem(value: 'category', child: Text('Move to Category')),
+            PopupMenuItem(value: 'copy_link', child: Text('Copy Link')),
+            PopupMenuItem(value: 'copy_curl', child: Text('Copy as cURL')),
+            PopupMenuItem(value: 'edit', child: Text('Edit Download')),
+            PopupMenuItem(value: 'checksum', child: Text('File Checksum')),
+          ],
         ),
       ],
     );

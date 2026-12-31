@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import '../theme/neo_themes.dart';
+import '../widgets/directory_picker_sheet.dart';
 import '../widgets/neo_card.dart';
-import 'about_screen.dart';
-import 'per_host_settings_screen.dart';
+import '../widgets/proxy_config_dialog.dart';
+import 'categories_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
   final bool autoSystemTheme;
@@ -33,15 +34,18 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   String _defaultFolder = '/storage/emulated/0/Download/NDM';
   bool _useCategoryByDefault = true;
+  bool _autoStartOnBoot = true;
+  bool _autoShowProgressSheet = true;
+  bool _showFinishWindow = true;
   double _speedLimitKb = 0;
   double _defaultThreads = 8;
   double _maxConcurrent = 3;
   double _maxRetries = 5;
   bool _dynamicPartDownload = true;
   bool _adBlockAutoUpdate = true;
-  String _proxyMode = 'System';
+  ProxyConfigResult _proxyConfig = const ProxyConfigResult(mode: 'Direct');
   bool _browserAdBlock = true;
-  String _userAgent = 'Default';
+  String _userAgent = 'Android';
   bool _ignoreSsl = false;
   bool _useServerLastModified = true;
   bool _trackDeletedFiles = true;
@@ -49,6 +53,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _deletePartialOnCancel = true;
   bool _sparseFileAllocation = true;
   bool _browserIconInLauncher = true;
+  bool _batteryOptimizationIgnored = false;
 
   @override
   Widget build(BuildContext context) {
@@ -67,7 +72,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 16),
 
-        // Group 1: Theme (Violet Glass AMOLED, Minimal Mono AMOLED, Daylight Light + Auto)
+        // Theme (Violet Glass AMOLED, Minimal Mono AMOLED, Daylight Light + Auto)
         _sectionLabel(p, 'APPEARANCE & THEME'),
         NeoCard(
           borderRadius: NeoRadii.defaultRounded,
@@ -137,17 +142,50 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 leading: Icon(Icons.folder_outlined, color: p.accentBright),
                 title: const Text('Default download folder'),
                 subtitle: Text(_defaultFolder, maxLines: 1, overflow: TextOverflow.ellipsis),
-                onTap: () => setState(() {
-                  _defaultFolder = _defaultFolder.endsWith('NDM')
-                      ? '/storage/emulated/0/Download'
-                      : '/storage/emulated/0/Download/NDM';
-                }),
+                trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+                onTap: () async {
+                  final picked = await showDirectoryPickerSheet(
+                    context,
+                    initialPath: _defaultFolder,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() => _defaultFolder = picked);
+                  }
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.category_outlined, color: p.accentBright),
+                title: const Text('Categories'),
+                subtitle: const Text('Icons, file extensions, URL rules & folders'),
+                trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+                onTap: () => Navigator.of(context).push(
+                  MaterialPageRoute(builder: (_) => const CategoriesScreen()),
+                ),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Use category by default'),
                 value: _useCategoryByDefault,
                 onChanged: (v) => setState(() => _useCategoryByDefault = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Auto-start on boot'),
+                value: _autoStartOnBoot,
+                onChanged: (v) => setState(() => _autoStartOnBoot = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Auto-show progress sheet'),
+                value: _autoShowProgressSheet,
+                onChanged: (v) => setState(() => _autoShowProgressSheet = v),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Show finish window'),
+                value: _showFinishWindow,
+                onChanged: (v) => setState(() => _showFinishWindow = v),
               ),
               const Divider(height: 1),
               const SizedBox(height: 8),
@@ -157,8 +195,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _sliderRow(p, 'Thread Count', _defaultThreads, 1, 32, 31,
                   '${_defaultThreads.round()}x',
                   (v) => setState(() => _defaultThreads = v)),
-              _sliderRow(p, 'Max Concurrent Downloads', _maxConcurrent, 1, 8, 7,
-                  '${_maxConcurrent.round()}',
+              _sliderRow(p, 'Max Concurrent Downloads', _maxConcurrent, 0, 8, 8,
+                  _maxConcurrent == 0 ? 'Unlimited' : '${_maxConcurrent.round()}',
                   (v) => setState(() => _maxConcurrent = v)),
               _sliderRow(p, 'Max Download Retries', _maxRetries, 0, 15, 15,
                   '${_maxRetries.round()}',
@@ -174,21 +212,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Group 9 & 10: Network, Per-Host & Browser
-        _sectionLabel(p, 'NETWORK, PER-HOST & BROWSER'),
+        // Network & Browser
+        _sectionLabel(p, 'NETWORK & BROWSER'),
         NeoCard(
           borderRadius: NeoRadii.defaultRounded,
           child: Column(
             children: [
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.dns_outlined, color: p.accentBright),
-                title: const Text('Per-Host Settings'),
-                trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const PerHostSettingsScreen()),
-                ),
-              ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: Icon(Icons.shield_outlined, color: p.statusCompleted),
@@ -210,18 +239,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
+                leading: Icon(Icons.router_outlined, color: p.accentBright),
                 title: const Text('Proxy'),
-                trailing: Text(_proxyMode, style: TextStyle(color: p.accentBright)),
-                onTap: () => setState(() {
-                  _proxyMode = _proxyMode == 'System' ? 'Direct' : 'System';
-                }),
+                subtitle: Text(
+                  _proxyConfig.mode == 'Manual'
+                      ? '${_proxyConfig.type} • ${_proxyConfig.host}:${_proxyConfig.port}'
+                      : 'Direct connection',
+                ),
+                trailing: Text(_proxyConfig.mode, style: TextStyle(color: p.accentBright)),
+                onTap: () async {
+                  final res = await showProxyConfigDialog(context, current: _proxyConfig);
+                  if (res != null && mounted) {
+                    setState(() => _proxyConfig = res);
+                  }
+                },
               ),
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: const Text('Default User Agent'),
                 trailing: Text(_userAgent, style: TextStyle(color: p.accentBright)),
                 onTap: () => setState(() {
-                  _userAgent = _userAgent == 'Default' ? 'Desktop Linux' : 'Default';
+                  _userAgent = _userAgent == 'Android'
+                      ? 'iPhone'
+                      : (_userAgent == 'iPhone' ? 'Desktop' : 'Android');
                 }),
               ),
               SwitchListTile(
@@ -241,7 +281,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
 
-        // Group 11, 12, 13: Files, System & About
+        // Files & System
         _sectionLabel(p, 'FILES & SYSTEM'),
         NeoCard(
           borderRadius: NeoRadii.defaultRounded,
@@ -277,24 +317,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _browserIconInLauncher,
                 onChanged: (v) => setState(() => _browserIconInLauncher = v),
               ),
-              const Divider(height: 1),
-              if (widget.onOpenOnboarding != null)
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                secondary: Icon(Icons.battery_saver_rounded, color: p.statusMerging),
+                title: const Text('Ignore battery optimization'),
+                subtitle: Text(_batteryOptimizationIgnored
+                    ? 'Allowed to run unrestricted in background'
+                    : 'Tap to exempt NDM from Doze limits'),
+                value: _batteryOptimizationIgnored,
+                onChanged: (v) => setState(() => _batteryOptimizationIgnored = v),
+              ),
+              if (widget.onOpenOnboarding != null) ...[
+                const Divider(height: 1),
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  leading: Icon(Icons.auto_awesome_outlined, color: p.accentBright),
-                  title: const Text('Onboarding & Permissions'),
+                  leading: Icon(Icons.security_rounded, color: p.accentBright),
+                  title: const Text('Permissions & Onboarding'),
+                  subtitle: const Text('Re-run storage & notification permission wizard'),
                   trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
                   onTap: widget.onOpenOnboarding,
                 ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.info_outline_rounded, color: p.textPrimary),
-                title: const Text('About, Updates & Credits'),
-                trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AboutScreen()),
-                ),
-              ),
+              ],
             ],
           ),
         ),

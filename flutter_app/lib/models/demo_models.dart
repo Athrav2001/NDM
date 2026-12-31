@@ -2,10 +2,19 @@ enum DownloadStatus {
   downloading,
   audio,
   merging,
+  retrying,
   paused,
   completed,
   failed,
   queued,
+}
+
+enum PartDownloadStatus {
+  idle,
+  downloading,
+  completed,
+  paused,
+  failed,
 }
 
 enum MediaCategory {
@@ -22,12 +31,22 @@ class DemoPart {
   final int index;
   final double progress;
   final bool active;
+  final PartDownloadStatus status;
 
   const DemoPart({
     required this.index,
     required this.progress,
     required this.active,
+    this.status = PartDownloadStatus.idle,
   });
+
+  PartDownloadStatus get resolvedStatus {
+    if (status != PartDownloadStatus.idle) return status;
+    if (progress >= 1.0) return PartDownloadStatus.completed;
+    if (active) return PartDownloadStatus.downloading;
+    if (progress > 0) return PartDownloadStatus.paused;
+    return PartDownloadStatus.idle;
+  }
 }
 
 class DemoDownload {
@@ -36,7 +55,7 @@ class DemoDownload {
   final String url;
   final String kind; // HTTP / HLS
   DownloadStatus status;
-  final MediaCategory category;
+  MediaCategory category;
   final String queueName;
   final double progress;
   final int sizeBytes;
@@ -45,10 +64,11 @@ class DemoDownload {
   final String speedLabel;
   final String etaLabel;
   final String resumeSupport; // Yes / No / Preparing
-  final int threads;
+  int threads;
   final DateTime addedAt;
   final String? errorDetails;
   final List<DemoPart> parts;
+  String folder;
 
   DemoDownload({
     required this.id,
@@ -69,12 +89,14 @@ class DemoDownload {
     DateTime? addedAt,
     this.errorDetails,
     required this.parts,
+    this.folder = '/storage/emulated/0/Download/NDM',
   }) : addedAt = addedAt ?? DateTime.now();
 
   bool get isActiveStage =>
       status == DownloadStatus.downloading ||
       status == DownloadStatus.audio ||
       status == DownloadStatus.merging ||
+      status == DownloadStatus.retrying ||
       status == DownloadStatus.paused;
 
   String get stageBadge {
@@ -83,6 +105,8 @@ class DemoDownload {
         return 'AUD';
       case DownloadStatus.merging:
         return 'MUX';
+      case DownloadStatus.retrying:
+        return 'TRY';
       case DownloadStatus.paused:
       case DownloadStatus.queued:
         return 'PAU';
@@ -103,6 +127,8 @@ class DemoDownload {
         return 'Audio';
       case DownloadStatus.merging:
         return 'Merging';
+      case DownloadStatus.retrying:
+        return 'Retrying';
       case DownloadStatus.paused:
         return 'Paused';
       case DownloadStatus.completed:
@@ -125,6 +151,9 @@ class DemoGrabbedMedia {
   final String sizeLabel;
   final String source; // SNIFFED / yt-dlp
   final String url;
+  final bool hasVideo;
+  final bool hasAudio;
+  final bool autoMerge;
 
   const DemoGrabbedMedia({
     required this.title,
@@ -136,7 +165,19 @@ class DemoGrabbedMedia {
     required this.sizeLabel,
     required this.source,
     required this.url,
+    this.hasVideo = true,
+    this.hasAudio = true,
+    this.autoMerge = false,
   });
+
+  String get streamBadge {
+    if (group == 'Files') return 'FILE';
+    if (autoMerge) return 'Auto-merge';
+    if (hasVideo && hasAudio) return 'Video+Audio';
+    if (hasVideo && !hasAudio) return 'Video only';
+    if (!hasVideo && hasAudio) return 'Audio only';
+    return format;
+  }
 }
 
 class DemoBookmark {
@@ -181,14 +222,18 @@ class DemoQueue {
 }
 
 class DemoAdBlockList {
-  final String name;
-  final String description;
-  final int rulesCount;
+  String name;
+  String description;
+  String url;
+  String lastUpdated;
+  int rulesCount;
   bool enabled;
 
   DemoAdBlockList({
     required this.name,
     required this.description,
+    this.url = '',
+    this.lastUpdated = '2h ago',
     required this.rulesCount,
     required this.enabled,
   });
@@ -353,6 +398,9 @@ const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
     sizeLabel: '420 MB',
     source: 'SNIFFED',
     url: 'https://stream.example.com/bbb/1080p/master.m3u8',
+    hasVideo: true,
+    hasAudio: true,
+    autoMerge: true,
   ),
   DemoGrabbedMedia(
     title: 'Big_Buck_Bunny_HD',
@@ -364,6 +412,21 @@ const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
     sizeLabel: '295 MB',
     source: 'yt-dlp',
     url: 'https://cdn.example.com/bbb/hd_1080p.mp4',
+    hasVideo: true,
+    hasAudio: true,
+  ),
+  DemoGrabbedMedia(
+    title: 'Big_Buck_Bunny_4K_Silent',
+    group: 'Video',
+    format: 'MP4',
+    quality: '2160p',
+    codec: 'VP9',
+    sizeBytes: 512000000,
+    sizeLabel: '488 MB',
+    source: 'yt-dlp',
+    url: 'https://cdn.example.com/bbb/4k_video_only.mp4',
+    hasVideo: true,
+    hasAudio: false,
   ),
   DemoGrabbedMedia(
     title: 'Big_Buck_Bunny_Balanced',
@@ -375,6 +438,8 @@ const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
     sizeLabel: '148.4 MB',
     source: 'yt-dlp',
     url: 'https://cdn.example.com/bbb/720p.mp4',
+    hasVideo: true,
+    hasAudio: true,
   ),
   DemoGrabbedMedia(
     title: 'Soundtrack_High',
@@ -386,6 +451,8 @@ const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
     sizeLabel: '23.0 MB',
     source: 'yt-dlp',
     url: 'https://cdn.example.com/audio/soundtrack.m4a',
+    hasVideo: false,
+    hasAudio: true,
   ),
   DemoGrabbedMedia(
     title: 'Soundtrack_MP3',
@@ -397,6 +464,8 @@ const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
     sizeLabel: '18.6 MB',
     source: 'SNIFFED',
     url: 'https://cdn.example.com/audio/soundtrack.mp3',
+    hasVideo: false,
+    hasAudio: true,
   ),
   DemoGrabbedMedia(
     title: 'Project_Assets_Pack',
@@ -408,6 +477,8 @@ const List<DemoGrabbedMedia> kDemoGrabbedMedia = [
     sizeLabel: '64.0 MB',
     source: 'SNIFFED',
     url: 'https://cdn.example.com/files/assets_pack.zip',
+    hasVideo: false,
+    hasAudio: false,
   ),
 ];
 
@@ -419,20 +490,26 @@ List<DemoQueue> buildInitialQueues() => [
 
 List<DemoAdBlockList> buildInitialAdBlockLists() => [
       DemoAdBlockList(
-        name: 'EasyList Lite (ABP)',
-        description: 'Blocks common web ads & popups',
-        rulesCount: 48210,
+        name: 'uBlock filters',
+        description: 'Core web ad, popup & annoyance blocking rules',
+        url: 'https://ublockorigin.github.io/uAssets/filters/filters.txt',
+        lastUpdated: '1h ago',
+        rulesCount: 54120,
         enabled: true,
       ),
       DemoAdBlockList(
-        name: 'StevenBlack Hosts',
-        description: 'Unified adware + malware hosts',
-        rulesCount: 162400,
+        name: 'AdGuard DNS filter',
+        description: 'Domains list blocking ads, trackers & telemetry',
+        url: 'https://adguardteam.github.io/AdGuardSDNSFilter/Filters/filter.txt',
+        lastUpdated: '1h ago',
+        rulesCount: 128400,
         enabled: true,
       ),
       DemoAdBlockList(
         name: 'EasyPrivacy Trackers',
-        description: 'Blocks analytics & fingerprinting',
+        description: 'Blocks analytics & fingerprinting scripts',
+        url: 'https://easylist.to/easylist/easyprivacy.txt',
+        lastUpdated: 'Never',
         rulesCount: 31520,
         enabled: false,
       ),

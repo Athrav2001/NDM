@@ -90,6 +90,7 @@ Color stageColorFor(NeoPalette p, DownloadStatus status) {
     case DownloadStatus.audio:
       return p.statusAudio;
     case DownloadStatus.merging:
+    case DownloadStatus.retrying:
       return p.statusMerging;
     case DownloadStatus.paused:
     case DownloadStatus.queued:

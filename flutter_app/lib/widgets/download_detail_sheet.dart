@@ -43,6 +43,114 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
     final pct = (item.progress * 100).round().clamp(0, 100);
     final bottom = MediaQuery.of(context).viewInsets.bottom;
 
+    if (item.status == DownloadStatus.completed) {
+      return Container(
+        margin: const EdgeInsets.only(top: 180),
+        padding: EdgeInsets.fromLTRB(20, 14, 20, 24 + bottom),
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: const BorderRadius.vertical(
+            top: Radius.circular(NeoRadii.bottomSheetTop),
+          ),
+          border: Border.all(color: p.cardBorder, width: 1),
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 18),
+                  decoration: BoxDecoration(
+                    color: p.cardBorder,
+                    borderRadius: BorderRadius.circular(NeoRadii.pill),
+                  ),
+                ),
+              ),
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: p.statusCompleted.withValues(alpha: 0.16),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(Icons.check_rounded, color: p.statusCompleted, size: 34),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                'Download Complete',
+                style: TextStyle(
+                  color: p.statusCompleted,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Text(
+                  item.name,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${item.totalLabel} • ${item.folder}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: p.textSecondary, fontSize: 12),
+              ),
+              const SizedBox(height: 20),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.open_in_new_rounded),
+                  label: const Text('Open'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        widget.onRename();
+                      },
+                      icon: const Icon(Icons.edit_outlined, size: 18),
+                      label: const Text('Edit'),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () {
+                        Navigator.pop(context);
+                        widget.onRemove();
+                      },
+                      icon: Icon(Icons.delete_outline_rounded, color: p.statusError, size: 18),
+                      label: Text('Delete', style: TextStyle(color: p.statusError)),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     return Container(
       margin: EdgeInsets.only(top: _expanded ? 32 : 120),
       padding: EdgeInsets.fromLTRB(20, 14, 20, 18 + bottom),
@@ -111,15 +219,7 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
               ],
             ),
             const SizedBox(height: 12),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(NeoRadii.pill),
-              child: LinearProgressIndicator(
-                value: item.progress.clamp(0.0, 1.0),
-                minHeight: 7,
-                backgroundColor: p.surfaceAlt,
-                color: sColor,
-              ),
-            ),
+            _buildSegmentedPartsBar(p, item, sColor),
             const SizedBox(height: 16),
             // Segmented tab pills inside sheet
             Row(
@@ -152,9 +252,36 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
                     height: 48,
                     child: FilledButton.icon(
                       style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                      onPressed: () {
+                      onPressed: () async {
+                        final isPaused = item.status == DownloadStatus.paused ||
+                            item.status == DownloadStatus.failed;
+                        if (!isPaused && item.resumeSupport.toLowerCase() == 'no') {
+                          final stop = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Resume Not Supported'),
+                              content: const Text(
+                                'This server does not support resuming. Stopping this download may restart it from 0% later.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.pop(ctx, false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: p.statusError,
+                                  ),
+                                  onPressed: () => Navigator.pop(ctx, true),
+                                  child: const Text('Stop Anyway'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (stop != true || !mounted) return;
+                        }
                         widget.onTogglePause();
-                        Navigator.pop(context);
+                        if (mounted) Navigator.pop(context);
                       },
                       icon: Icon(item.status == DownloadStatus.paused
                           ? Icons.play_arrow_rounded
@@ -180,6 +307,47 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildSegmentedPartsBar(NeoPalette p, DemoDownload item, Color sColor) {
+    final parts = item.parts;
+    if (parts.isEmpty) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(NeoRadii.pill),
+        child: LinearProgressIndicator(
+          value: item.progress.clamp(0.0, 1.0),
+          minHeight: 4,
+          backgroundColor: p.surfaceAlt,
+          color: sColor,
+        ),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(NeoRadii.pill),
+      child: Row(
+        children: parts.map((part) {
+          final Color segColor = switch (part.resolvedStatus) {
+            PartDownloadStatus.completed => p.statusCompleted,
+            PartDownloadStatus.downloading => sColor,
+            PartDownloadStatus.paused => p.statusPaused,
+            PartDownloadStatus.failed => p.statusError,
+            PartDownloadStatus.idle => p.surfaceAlt,
+          };
+          return Expanded(
+            child: Container(
+              height: 4,
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              color: p.surfaceAlt,
+              alignment: Alignment.centerLeft,
+              child: FractionallySizedBox(
+                widthFactor: part.progress.clamp(0.0, 1.0),
+                child: Container(color: segColor),
+              ),
+            ),
+          );
+        }).toList(),
       ),
     );
   }

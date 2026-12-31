@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
@@ -27,7 +28,7 @@ class BrowserScreen extends StatefulWidget {
 class _BrowserScreenState extends State<BrowserScreen> {
   final _urlCtrl = TextEditingController();
   bool _adBlockEnabled = true;
-  String _userAgent = 'Default';
+  String _userAgent = 'Android';
   bool _isLoading = false;
   double _loadProgress = 0.0;
 
@@ -436,7 +437,141 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  void _openHistorySheet() {
+  void _openLinkContextMenu(String url, {String? title}) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text(
+                  title ?? url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w800),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  url,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(Icons.tab_rounded),
+                title: const Text('Open in new tab'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _tabs.add(DemoBrowserTab(
+                      id: DateTime.now().millisecondsSinceEpoch,
+                      title: title ?? (Uri.tryParse(url)?.host ?? url),
+                      url: url,
+                    ));
+                    _activeTabIndex = _tabs.length - 1;
+                    _urlCtrl.text = url;
+                  });
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.open_in_new_rounded),
+                title: const Text('Open in background tab'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _tabs.add(DemoBrowserTab(
+                      id: DateTime.now().millisecondsSinceEpoch,
+                      title: title ?? (Uri.tryParse(url)?.host ?? url),
+                      url: url,
+                    ));
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Opened in background tab')),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.download_rounded),
+                title: const Text('Download link'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onDownloadGrabbed(DemoGrabbedMedia(
+                    title: (title ?? 'downloaded_file').replaceAll(' ', '_'),
+                    group: 'Files',
+                    format: 'FILE',
+                    quality: 'RAW',
+                    codec: 'HTTP',
+                    sizeBytes: 0,
+                    sizeLabel: '—',
+                    source: 'SNIFFED',
+                    url: url,
+                    hasVideo: false,
+                    hasAudio: false,
+                  ));
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.copy_rounded),
+                title: const Text('Copy link'),
+                onTap: () {
+                  Clipboard.setData(ClipboardData(text: url));
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Link copied')),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.share_outlined),
+                title: const Text('Share link'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Share link (demo UI)')),
+                  );
+                },
+              ),
+              ListTile(
+                leading: const Icon(Icons.bookmark_add_outlined),
+                title: const Text('Add to bookmarks'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() {
+                    _bookmarks.insert(
+                      0,
+                      DemoBookmark(title: title ?? (Uri.tryParse(url)?.host ?? url), url: url),
+                    );
+                  });
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openPopupRequestSheet(String popupUrl) {
+    bool openInBg = true;
+    bool closeCurrent = false;
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -454,45 +589,71 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Text('Popup Window Request',
+                    style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 6),
+                Text(popupUrl,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.textSecondary, fontSize: 12)),
+                const SizedBox(height: 12),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Open in background tab'),
+                  value: openInBg,
+                  onChanged: (v) => setSheetState(() => openInBg = v),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Close current tab'),
+                  value: closeCurrent,
+                  onChanged: (v) => setSheetState(() => closeCurrent = v),
+                ),
+                const SizedBox(height: 12),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text('History',
-                        style: TextStyle(
-                            color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
                     TextButton(
                       onPressed: () {
-                        setState(() => _history.clear());
-                        setSheetState(() {});
+                        Navigator.pop(ctx);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Popup preview (demo UI)')),
+                        );
                       },
-                      child: const Text('Clear All'),
+                      child: const Text('Preview'),
+                    ),
+                    const Spacer(),
+                    OutlinedButton(
+                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('No'),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton(
+                      style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () {
+                        setState(() {
+                          if (closeCurrent && _tabs.length > 1) {
+                            _tabs.removeAt(_activeTabIndex);
+                            _activeTabIndex = (_activeTabIndex - 1).clamp(0, _tabs.length - 1);
+                          }
+                          _tabs.add(DemoBrowserTab(
+                            id: DateTime.now().millisecondsSinceEpoch,
+                            title: Uri.tryParse(popupUrl)?.host ?? popupUrl,
+                            url: popupUrl,
+                          ));
+                          if (!openInBg) {
+                            _activeTabIndex = _tabs.length - 1;
+                            _urlCtrl.text = popupUrl;
+                          }
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('Yes'),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                if (_history.isEmpty)
-                  Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Text('No history yet', style: TextStyle(color: p.textSecondary)),
-                  )
-                else
-                  ..._history.take(8).map((h) => ListTile(
-                        contentPadding: EdgeInsets.zero,
-                        leading: Icon(Icons.history_rounded, color: p.textSecondary),
-                        title: Text(h.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
-                        subtitle: Text('${h.url} • ${h.timeLabel}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _navigateTo(h.url);
-                        },
-                      )),
               ],
             ),
           ),
@@ -501,8 +662,155 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  void _openHistorySheet() {
+    final Set<int> selectedIndices = {};
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final multi = selectedIndices.isNotEmpty;
+            return Container(
+              constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(NeoRadii.bottomSheetTop),
+                ),
+                border: Border.all(color: p.cardBorder),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        multi ? '${selectedIndices.length} selected' : 'History',
+                        style: TextStyle(
+                            color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
+                      ),
+                      const Spacer(),
+                      if (_history.isNotEmpty) ...[
+                        TextButton(
+                          onPressed: () {
+                            setSheetState(() {
+                              if (selectedIndices.length == _history.length) {
+                                selectedIndices.clear();
+                              } else {
+                                selectedIndices.addAll(List.generate(_history.length, (i) => i));
+                              }
+                            });
+                          },
+                          child: Text(selectedIndices.length == _history.length ? 'None' : 'Select All'),
+                        ),
+                        if (multi)
+                          IconButton(
+                            onPressed: () {
+                              final sorted = selectedIndices.toList()..sort((a, b) => b.compareTo(a));
+                              setState(() {
+                                for (final idx in sorted) {
+                                  if (idx >= 0 && idx < _history.length) _history.removeAt(idx);
+                                }
+                              });
+                              setSheetState(() => selectedIndices.clear());
+                            },
+                            icon: Icon(Icons.delete_outline_rounded, color: p.statusError),
+                          )
+                        else
+                          TextButton(
+                            onPressed: () {
+                              setState(() => _history.clear());
+                              setSheetState(() {});
+                            },
+                            child: const Text('Clear All'),
+                          ),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_history.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Text('No history yet', style: TextStyle(color: p.textSecondary)),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: _history.length,
+                        itemBuilder: (ctx, i) {
+                          final h = _history[i];
+                          final checked = selectedIndices.contains(i);
+                          return ListTile(
+                            contentPadding: EdgeInsets.zero,
+                            leading: multi
+                                ? Checkbox(
+                                    value: checked,
+                                    onChanged: (v) {
+                                      setSheetState(() {
+                                        if (v == true) {
+                                          selectedIndices.add(i);
+                                        } else {
+                                          selectedIndices.remove(i);
+                                        }
+                                      });
+                                    },
+                                  )
+                                : Icon(Icons.history_rounded, color: p.textSecondary),
+                            title: Text(h.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
+                            subtitle: Text('${h.url} • ${h.timeLabel}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                            onLongPress: () {
+                              setSheetState(() {
+                                if (checked) {
+                                  selectedIndices.remove(i);
+                                } else {
+                                  selectedIndices.add(i);
+                                }
+                              });
+                            },
+                            onTap: () {
+                              if (multi) {
+                                setSheetState(() {
+                                  if (checked) {
+                                    selectedIndices.remove(i);
+                                  } else {
+                                    selectedIndices.add(i);
+                                  }
+                                });
+                              } else {
+                                Navigator.pop(ctx);
+                                _navigateTo(h.url);
+                              }
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _openUserAgentSheet() {
-    const presets = ['Default', 'Mobile Chrome', 'Desktop Linux', 'Custom'];
+    const presets = [
+      (name: 'Android', desc: 'Mobile Chrome (Android)'),
+      (name: 'iPhone', desc: 'Mobile Safari (iOS)'),
+      (name: 'Desktop', desc: 'Desktop Linux / Chrome'),
+    ];
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
@@ -524,21 +832,27 @@ class _BrowserScreenState extends State<BrowserScreen> {
               Text('User Agent',
                   style: TextStyle(
                       color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: presets.map((preset) {
-                  return ChoiceChip(
-                    label: Text(preset),
-                    selected: _userAgent == preset,
-                    onSelected: (_) {
-                      setState(() => _userAgent = preset);
-                      Navigator.pop(ctx);
-                    },
-                  );
-                }).toList(),
-              ),
+              const SizedBox(height: 8),
+              ...presets.map((preset) {
+                final active = _userAgent == preset.name;
+                return ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(
+                    active ? Icons.check_circle_rounded : Icons.devices_outlined,
+                    color: active ? p.accentBright : p.textSecondary,
+                  ),
+                  title: Text(active ? '${preset.name} (Active)' : preset.name,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w500,
+                      )),
+                  subtitle: Text(preset.desc, style: TextStyle(color: p.textSecondary, fontSize: 12)),
+                  onTap: () {
+                    setState(() => _userAgent = preset.name);
+                    Navigator.pop(ctx);
+                  },
+                );
+              }),
             ],
           ),
         );
@@ -759,11 +1073,31 @@ class _BrowserScreenState extends State<BrowserScreen> {
           ],
         ),
         const SizedBox(height: 6),
+        if (_bookmarks.isNotEmpty) ...[
+          SizedBox(
+            height: 38,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              itemCount: _bookmarks.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 8),
+              itemBuilder: (ctx, i) {
+                final bm = _bookmarks[i];
+                return ActionChip(
+                  avatar: Icon(Icons.bookmark_rounded, size: 15, color: p.accentBright),
+                  label: Text(bm.title, style: const TextStyle(fontSize: 11.5)),
+                  onPressed: () => _navigateTo(bm.url),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 10),
+        ],
         ..._bookmarks.map((bm) => NeoCard(
               margin: const EdgeInsets.only(bottom: 8),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               borderRadius: 20,
               onTap: () => _navigateTo(bm.url),
+              onLongPress: () => _openEditBookmarkSheet(existing: bm),
               child: Row(
                 children: [
                   Icon(Icons.bookmark_rounded, color: p.accentBright, size: 20),
@@ -784,8 +1118,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   ),
                   IconButton(
                     constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                    onPressed: () => _openEditBookmarkSheet(existing: bm),
-                    icon: Icon(Icons.edit_outlined, color: p.textSecondary, size: 18),
+                    onPressed: () => _openLinkContextMenu(bm.url, title: bm.title),
+                    icon: Icon(Icons.more_vert_rounded, color: p.textSecondary, size: 18),
                   ),
                 ],
               ),
@@ -801,6 +1135,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         child: NeoCard(
           borderRadius: NeoRadii.card,
           padding: const EdgeInsets.all(22),
+          onLongPress: () => _openLinkContextMenu(_activeTab.url, title: _activeTab.title),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -827,6 +1162,23 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 onPressed: _openGrabberSheet,
                 icon: const Icon(Icons.video_collection_rounded),
                 label: const Text('Open Grabber Sheet'),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                alignment: WrapAlignment.center,
+                children: [
+                  TextButton.icon(
+                    onPressed: () => _openLinkContextMenu(_activeTab.url, title: _activeTab.title),
+                    icon: const Icon(Icons.touch_app_outlined, size: 16),
+                    label: const Text('Link Menu'),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => _openPopupRequestSheet('https://popup.example.com/player'),
+                    icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                    label: const Text('Popup Prompt'),
+                  ),
+                ],
               ),
             ],
           ),
@@ -985,12 +1337,14 @@ class _GrabberSheet extends StatefulWidget {
 
 class _GrabberSheetState extends State<_GrabberSheet> {
   String _filter = 'All';
+  bool _hideVideoOnly = false;
   String _ytState = 'idle'; // idle / starting / extracting / done
   bool _bulkMode = false;
   final Set<String> _selectedUrls = {};
 
   List<DemoGrabbedMedia> get _items {
     return kDemoGrabbedMedia.where((m) {
+      if (_hideVideoOnly && m.hasVideo && !m.hasAudio) return false;
       if (_filter == 'All') return true;
       return m.group == _filter;
     }).toList();
@@ -1046,20 +1400,27 @@ class _GrabberSheetState extends State<_GrabberSheet> {
               ),
             ],
           ),
-          // Filter chips
+          // Filter chips (no Sort)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: ['All', 'Video', 'Audio', 'Streams', 'Files'].map((f) {
-                return Padding(
-                  padding: const EdgeInsets.only(right: 6),
-                  child: ChoiceChip(
-                    label: Text(f),
-                    selected: _filter == f,
-                    onSelected: (_) => setState(() => _filter = f),
-                  ),
-                );
-              }).toList(),
+              children: [
+                ...['All', 'Video', 'Audio', 'Streams', 'Files'].map((f) {
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(f),
+                      selected: _filter == f,
+                      onSelected: (_) => setState(() => _filter = f),
+                    ),
+                  );
+                }),
+                FilterChip(
+                  label: const Text('Hide video-only'),
+                  selected: _hideVideoOnly,
+                  onSelected: (v) => setState(() => _hideVideoOnly = v),
+                ),
+              ],
             ),
           ),
           const SizedBox(height: 10),
@@ -1157,15 +1518,25 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                                     fontWeight: FontWeight.w700,
                                     fontSize: 13)),
                             const SizedBox(height: 3),
-                            Row(
+                            Text(
+                              '${m.quality} • ${m.codec} • ${m.sizeLabel}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: p.textSecondary, fontSize: 11),
+                            ),
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
                               children: [
-                                Expanded(
-                                  child: Text('${m.quality} • ${m.codec} • ${m.sizeLabel}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                                NeoBadge(
+                                  label: m.streamBadge,
+                                  color: m.autoMerge
+                                      ? p.statusMerging
+                                      : (!m.hasAudio && m.hasVideo
+                                          ? p.statusError
+                                          : p.accentBright),
                                 ),
-                                const SizedBox(width: 6),
                                 NeoBadge(
                                   label: m.source,
                                   color: m.source == 'yt-dlp' ? p.statusAudio : p.statusCompleted,
