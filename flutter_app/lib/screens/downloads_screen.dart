@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../engine/ndm_android_bridge.dart';
+import '../engine/ndm_ffi.dart';
 import '../engine/ndm_storage.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
@@ -767,18 +768,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 break;
               case 'copy_curl':
                 if (first != null) {
-                  final buf = StringBuffer('curl -L -o "${first.name}"');
-                  if (first.userAgent.isNotEmpty) buf.write(' -A "${first.userAgent}"');
-                  if (first.referer.isNotEmpty) buf.write(' -e "${first.referer}"');
-                  if (first.username.isNotEmpty) buf.write(' -u "${first.username}:${first.password}"');
-                  if (first.headersRaw.trim().isNotEmpty) {
-                    for (final h in first.headersRaw.split('\n')) {
-                      final t = h.trim();
-                      if (t.isNotEmpty) buf.write(' -H "$t"');
+                  final headers = <String, String>{};
+                  if (first.userAgent.isNotEmpty) headers['User-Agent'] = first.userAgent;
+                  if (first.referer.isNotEmpty) headers['Referer'] = first.referer;
+                  for (final raw in first.headersRaw.split('\n')) {
+                    final idx = raw.indexOf(':');
+                    if (idx > 0) {
+                      final k = raw.substring(0, idx).trim();
+                      final v = raw.substring(idx + 1).trim();
+                      if (k.isNotEmpty) headers[k] = v;
                     }
                   }
-                  buf.write(' "${first.url}"');
-                  Clipboard.setData(ClipboardData(text: buf.toString()));
+                  final curlCmd = NdmFfi.generateCurl(
+                    url: first.url,
+                    headers: headers,
+                    user: first.username.isNotEmpty ? first.username : null,
+                    pass: first.password.isNotEmpty ? first.password : null,
+                  );
+                  Clipboard.setData(ClipboardData(text: curlCmd));
                   _showSnack('Copied as cURL');
                 }
                 break;

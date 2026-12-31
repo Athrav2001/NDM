@@ -113,6 +113,108 @@ typedef _AdCountDart = int Function();
 typedef _AdBlockC = ffi.Int32 Function(ffi.Pointer<Utf8> url);
 typedef _AdBlockDart = int Function(ffi.Pointer<Utf8> url);
 
+typedef _SplitRangesC = ffi.Int32 Function(
+  ffi.Int64 totalSize,
+  ffi.Int64 minPartSize,
+  ffi.Int64 maxPartCount,
+  ffi.Pointer<ffi.Int64> outStarts,
+  ffi.Pointer<ffi.Int64> outEnds,
+  ffi.Int32 maxOut,
+);
+typedef _SplitRangesDart = int Function(
+  int totalSize,
+  int minPartSize,
+  int maxPartCount,
+  ffi.Pointer<ffi.Int64> outStarts,
+  ffi.Pointer<ffi.Int64> outEnds,
+  int maxOut,
+);
+
+typedef _SplitMidC = ffi.Int32 Function(
+  ffi.Int64 safeZone,
+  ffi.Int64 currentTo,
+  ffi.Pointer<ffi.Int64> outReducedTo,
+  ffi.Pointer<ffi.Int64> outNewFrom,
+);
+typedef _SplitMidDart = int Function(
+  int safeZone,
+  int currentTo,
+  ffi.Pointer<ffi.Int64> outReducedTo,
+  ffi.Pointer<ffi.Int64> outNewFrom,
+);
+
+typedef _IncompleteC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> filename,
+  ffi.Int64 downloadId,
+  ffi.Pointer<Utf8> outName,
+  ffi.Size outLen,
+);
+typedef _IncompleteDart = int Function(
+  ffi.Pointer<Utf8> filename,
+  int downloadId,
+  ffi.Pointer<Utf8> outName,
+  int outLen,
+);
+
+typedef _ContentRangeC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> headerValue,
+  ffi.Pointer<ffi.Int64> outStart,
+  ffi.Pointer<ffi.Int64> outEnd,
+  ffi.Pointer<ffi.Int64> outTotal,
+);
+typedef _ContentRangeDart = int Function(
+  ffi.Pointer<Utf8> headerValue,
+  ffi.Pointer<ffi.Int64> outStart,
+  ffi.Pointer<ffi.Int64> outEnd,
+  ffi.Pointer<ffi.Int64> outTotal,
+);
+
+typedef _StrToStrC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> input,
+  ffi.Pointer<Utf8> outBuf,
+  ffi.Size outLen,
+);
+typedef _StrToStrDart = int Function(
+  ffi.Pointer<Utf8> input,
+  ffi.Pointer<Utf8> outBuf,
+  int outLen,
+);
+
+typedef _GenCurlC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> url,
+  ffi.Pointer<Utf8> headersLines,
+  ffi.Pointer<Utf8> user,
+  ffi.Pointer<Utf8> pass,
+  ffi.Pointer<Utf8> outBuf,
+  ffi.Size outLen,
+);
+typedef _GenCurlDart = int Function(
+  ffi.Pointer<Utf8> url,
+  ffi.Pointer<Utf8> headersLines,
+  ffi.Pointer<Utf8> user,
+  ffi.Pointer<Utf8> pass,
+  ffi.Pointer<Utf8> outBuf,
+  int outLen,
+);
+
+typedef _MergeSegsC = ffi.Int64 Function(
+  ffi.Pointer<Utf8> destPath,
+  ffi.Pointer<Utf8> partPathsLines,
+);
+typedef _MergeSegsDart = int Function(
+  ffi.Pointer<Utf8> destPath,
+  ffi.Pointer<Utf8> partPathsLines,
+);
+
+typedef _EtaC = ffi.Int64 Function(
+  ffi.Int64 remainingBytes,
+  ffi.Int64 bytesPerSec,
+);
+typedef _EtaDart = int Function(
+  int remainingBytes,
+  int bytesPerSec,
+);
+
 class ClassifiedMedia {
   final String group; // Video / Audio / Streams / Files
   final String format; // MP4 / M4A / HLS / DASH / ZIP
@@ -196,6 +298,20 @@ class NdmFfi {
   static _AdLoadDart? _fnAdAppend;
   static _AdCountDart? _fnAdCount;
   static _AdBlockDart? _fnAdBlock;
+  static _SplitRangesDart? _fnSplitRanges;
+  static _SplitMidDart? _fnSplitMid;
+  static _IncompleteDart? _fnIncomplete;
+  static _ContentRangeDart? _fnContentRange;
+  static _StrToStrDart? _fnSanitizeName;
+  static _StrToStrDart? _fnDisposition;
+  static _AdBlockDart? _fnValidUrl;
+  static _StrToStrDart? _fnExtractUrls;
+  static _StrToStrDart? _fnParseCurl;
+  static _GenCurlDart? _fnGenCurl;
+  static _WildcardDart? _fnUseProxy;
+  static _MergeSegsDart? _fnMergeSegs;
+  static _EtaDart? _fnEta;
+  static _StrToStrDart? _fnDefaultCats;
 
   static bool get isLoaded {
     _ensureLoaded();
@@ -246,6 +362,48 @@ class NdmFfi {
             .asFunction();
         _fnAdBlock = _lib!
             .lookup<ffi.NativeFunction<_AdBlockC>>('ndm_adblock_should_block')
+            .asFunction();
+        _fnSplitRanges = _lib!
+            .lookup<ffi.NativeFunction<_SplitRangesC>>('ndm_split_to_ranges')
+            .asFunction();
+        _fnSplitMid = _lib!
+            .lookup<ffi.NativeFunction<_SplitMidC>>('ndm_split_part_midpoint')
+            .asFunction();
+        _fnIncomplete = _lib!
+            .lookup<ffi.NativeFunction<_IncompleteC>>('ndm_incomplete_part_filename')
+            .asFunction();
+        _fnContentRange = _lib!
+            .lookup<ffi.NativeFunction<_ContentRangeC>>('ndm_parse_content_range')
+            .asFunction();
+        _fnSanitizeName = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_sanitize_filename')
+            .asFunction();
+        _fnDisposition = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_extract_filename_from_disposition')
+            .asFunction();
+        _fnValidUrl = _lib!
+            .lookup<ffi.NativeFunction<_AdBlockC>>('ndm_is_valid_url')
+            .asFunction();
+        _fnExtractUrls = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_extract_urls')
+            .asFunction();
+        _fnParseCurl = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_parse_curl')
+            .asFunction();
+        _fnGenCurl = _lib!
+            .lookup<ffi.NativeFunction<_GenCurlC>>('ndm_generate_curl')
+            .asFunction();
+        _fnUseProxy = _lib!
+            .lookup<ffi.NativeFunction<_WildcardC>>('ndm_should_use_proxy')
+            .asFunction();
+        _fnMergeSegs = _lib!
+            .lookup<ffi.NativeFunction<_MergeSegsC>>('ndm_merge_segment_files')
+            .asFunction();
+        _fnEta = _lib!
+            .lookup<ffi.NativeFunction<_EtaC>>('ndm_calc_eta_seconds')
+            .asFunction();
+        _fnDefaultCats = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_default_categories_tsv')
             .asFunction();
       }
     } catch (_) {
@@ -516,6 +674,324 @@ class NdmFfi {
       return fn(pUrl) == 1;
     } finally {
       calloc.free(pUrl);
+    }
+  }
+
+  /// Exact port of OG SplitToRange.kt (contiguous inclusive byte ranges).
+  static List<(int start, int end)> splitToRanges({
+    required int totalSize,
+    required int minPartSize,
+    required int maxPartCount,
+  }) {
+    _ensureLoaded();
+    final fn = _fnSplitRanges;
+    if (fn != null && totalSize > 0 && minPartSize > 0 && maxPartCount > 0) {
+      final cap = maxPartCount.clamp(1, 256);
+      final outStarts = calloc<ffi.Int64>(cap);
+      final outEnds = calloc<ffi.Int64>(cap);
+      try {
+        final count = fn(totalSize, minPartSize, cap, outStarts, outEnds, cap);
+        if (count > 0) {
+          return List.generate(count, (i) => (outStarts[i], outEnds[i]));
+        }
+      } finally {
+        calloc.free(outStarts);
+        calloc.free(outEnds);
+      }
+    }
+    if (totalSize < 1 || minPartSize < 1 || maxPartCount < 1) return const [];
+    final minParts = (totalSize + minPartSize - 1) ~/ minPartSize;
+    final actual = minParts < maxPartCount ? minParts : maxPartCount;
+    final ideal = totalSize ~/ actual;
+    final rem = totalSize % actual;
+    final ranges = <(int, int)>[];
+    var start = 0;
+    for (var i = 0; i < actual; i++) {
+      var end = start + ideal - 1;
+      if (i < rem) end++;
+      ranges.add((start, end));
+      start = end + 1;
+    }
+    return ranges;
+  }
+
+  /// Exact port of OG PartSplitSupport.kt. Returns (reducedTo, newFrom) or null.
+  static (int reducedTo, int newFrom)? splitPartMidpoint({
+    required int safeZone,
+    required int currentTo,
+  }) {
+    _ensureLoaded();
+    final fn = _fnSplitMid;
+    if (fn == null) return null;
+    final outReduced = calloc<ffi.Int64>(1);
+    final outNewFrom = calloc<ffi.Int64>(1);
+    try {
+      final ok = fn(safeZone, currentTo, outReduced, outNewFrom);
+      if (ok == 1) return (outReduced.value, outNewFrom.value);
+      return null;
+    } finally {
+      calloc.free(outReduced);
+      calloc.free(outNewFrom);
+    }
+  }
+
+  /// Exact port of OG IncompleteFileUtil.kt (UTF-8 255-byte safe .dl-<id>.ndm.part).
+  static String incompletePartFilename(String filename, int downloadId) {
+    _ensureLoaded();
+    final fn = _fnIncomplete;
+    if (fn != null) {
+      final pName = filename.toNativeUtf8();
+      final outBuf = calloc<ffi.Uint8>(512).cast<Utf8>();
+      try {
+        if (fn(pName, downloadId, outBuf, 512) == 0) {
+          return outBuf.toDartString();
+        }
+      } finally {
+        calloc.free(pName);
+        calloc.free(outBuf);
+      }
+    }
+    return '$filename.dl-$downloadId.ndm.part';
+  }
+
+  /// Exact port of OG RangeHeaderExtractor.kt.
+  static ({int? start, int? end, int? total})? parseContentRange(String headerValue) {
+    _ensureLoaded();
+    final fn = _fnContentRange;
+    if (fn == null) return null;
+    final pHeader = headerValue.toNativeUtf8();
+    final outS = calloc<ffi.Int64>(1);
+    final outE = calloc<ffi.Int64>(1);
+    final outT = calloc<ffi.Int64>(1);
+    try {
+      if (fn(pHeader, outS, outE, outT) == 0) {
+        return (
+          start: outS.value >= 0 ? outS.value : null,
+          end: outE.value >= 0 ? outE.value : null,
+          total: outT.value >= 0 ? outT.value : null,
+        );
+      }
+      return null;
+    } finally {
+      calloc.free(pHeader);
+      calloc.free(outS);
+      calloc.free(outE);
+      calloc.free(outT);
+    }
+  }
+
+  /// Exact port of OG FilenameFixer.kt.
+  static String sanitizeFilename(String rawName) {
+    _ensureLoaded();
+    final fn = _fnSanitizeName;
+    if (fn != null) {
+      final pIn = rawName.toNativeUtf8();
+      final outBuf = calloc<ffi.Uint8>(1024).cast<Utf8>();
+      try {
+        if (fn(pIn, outBuf, 1024) == 0) {
+          return outBuf.toDartString();
+        }
+      } finally {
+        calloc.free(pIn);
+        calloc.free(outBuf);
+      }
+    }
+    final cleaned = rawName.replaceAll(RegExp(r'[/\\:*?"<>|]'), '_').trim();
+    return cleaned.isEmpty ? 'download.bin' : cleaned;
+  }
+
+  /// Parses Content-Disposition (RFC 5987 + quoted/bare filename) and sanitizes.
+  static String? extractFilenameFromDisposition(String disposition) {
+    _ensureLoaded();
+    final fn = _fnDisposition;
+    if (fn == null) return null;
+    final pIn = disposition.toNativeUtf8();
+    final outBuf = calloc<ffi.Uint8>(1024).cast<Utf8>();
+    try {
+      if (fn(pIn, outBuf, 1024) == 1) {
+        return outBuf.toDartString();
+      }
+      return null;
+    } finally {
+      calloc.free(pIn);
+      calloc.free(outBuf);
+    }
+  }
+
+  static bool isValidUrl(String url) {
+    _ensureLoaded();
+    final fn = _fnValidUrl;
+    if (fn != null) {
+      final pUrl = url.toNativeUtf8();
+      try {
+        return fn(pUrl) == 1;
+      } finally {
+        calloc.free(pUrl);
+      }
+    }
+    final uri = Uri.tryParse(url.trim());
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'ftp' || uri.scheme == 'file') &&
+        (uri.scheme == 'file' || uri.host.isNotEmpty);
+  }
+
+  /// Exact port of OG StringUrlExtractor.
+  static List<String> extractUrls(String text) {
+    _ensureLoaded();
+    final fn = _fnExtractUrls;
+    if (fn == null) return const [];
+    final pIn = text.toNativeUtf8();
+    const bufSize = 65536;
+    final outBuf = calloc<ffi.Uint8>(bufSize).cast<Utf8>();
+    try {
+      final count = fn(pIn, outBuf, bufSize);
+      if (count > 0) {
+        return outBuf.toDartString().split('\n').where((e) => e.isNotEmpty).toList();
+      }
+      return const [];
+    } finally {
+      calloc.free(pIn);
+      calloc.free(outBuf);
+    }
+  }
+
+  /// Exact port of OG DownloadCredentialsFromCurl.extract.
+  static ({String url, Map<String, String> headers, String? user, String? pass})? parseCurl(String curlCmd) {
+    _ensureLoaded();
+    final fn = _fnParseCurl;
+    if (fn == null) return null;
+    final pIn = curlCmd.toNativeUtf8();
+    const bufSize = 16384;
+    final outBuf = calloc<ffi.Uint8>(bufSize).cast<Utf8>();
+    try {
+      if (fn(pIn, outBuf, bufSize) != 1) return null;
+      String? url;
+      final headers = <String, String>{};
+      String? user;
+      String? pass;
+      for (final line in outBuf.toDartString().split('\n')) {
+        final f = line.split('\t');
+        if (f[0] == 'URL' && f.length >= 2) url = f[1];
+        if (f[0] == 'HEADER' && f.length >= 3) headers[f[1]] = f[2];
+        if (f[0] == 'USER' && f.length >= 2) user = f[1];
+        if (f[0] == 'PASS' && f.length >= 2) pass = f[1];
+      }
+      if (url == null || url.isEmpty) return null;
+      return (url: url, headers: headers, user: user, pass: pass);
+    } finally {
+      calloc.free(pIn);
+      calloc.free(outBuf);
+    }
+  }
+
+  /// Exact port of OG DownloadCredentialsFromCurl.generateCurlCommands.
+  static String generateCurl({
+    required String url,
+    Map<String, String> headers = const {},
+    String? user,
+    String? pass,
+  }) {
+    _ensureLoaded();
+    final fn = _fnGenCurl;
+    if (fn != null) {
+      final pUrl = url.toNativeUtf8();
+      final pHeaders = headers.entries.map((e) => '${e.key}: ${e.value}').join('\n').toNativeUtf8();
+      final pUser = (user ?? '').toNativeUtf8();
+      final pPass = (pass ?? '').toNativeUtf8();
+      const bufSize = 16384;
+      final outBuf = calloc<ffi.Uint8>(bufSize).cast<Utf8>();
+      try {
+        if (fn(pUrl, pHeaders, pUser, pPass, outBuf, bufSize) == 0) {
+          return outBuf.toDartString();
+        }
+      } finally {
+        calloc.free(pUrl);
+        calloc.free(pHeaders);
+        calloc.free(pUser);
+        calloc.free(pPass);
+        calloc.free(outBuf);
+      }
+    }
+    String q(String v) => "'${v.replaceAll("'", "'\"'\"'")}'";
+    final sb = StringBuffer('curl ${q(url)}');
+    headers.forEach((k, v) => sb.write(' -H ${q('$k: $v')}'));
+    if (user != null && user.isNotEmpty) {
+      final spec = (pass != null && pass.isNotEmpty) ? '$user:$pass' : user;
+      sb.write(' -u ${q(spec)}');
+    }
+    return sb.toString();
+  }
+
+  /// Exact port of OG ProxyManager.shouldUseProxyFor.
+  static bool shouldUseProxy(String url, List<String> excludePatterns) {
+    if (excludePatterns.isEmpty) return true;
+    _ensureLoaded();
+    final fn = _fnUseProxy;
+    if (fn != null) {
+      final pUrl = url.toNativeUtf8();
+      final pPat = excludePatterns.join('\n').toNativeUtf8();
+      try {
+        return fn(pUrl, pPat) == 1;
+      } finally {
+        calloc.free(pUrl);
+        calloc.free(pPat);
+      }
+    }
+    return true;
+  }
+
+  /// Native C++20 buffered (256 KiB) sequential segment merge.
+  /// Returns total bytes written >= 0, or negative error code if native failed/unavailable.
+  static int mergeSegmentFiles(String destPath, List<String> partPaths) {
+    _ensureLoaded();
+    final fn = _fnMergeSegs;
+    if (fn == null) return -100;
+    final pDest = destPath.toNativeUtf8();
+    final pParts = partPaths.join('\n').toNativeUtf8();
+    try {
+      return fn(pDest, pParts);
+    } finally {
+      calloc.free(pDest);
+      calloc.free(pParts);
+    }
+  }
+
+  /// Calculates ETA in seconds using C++20 engine. Returns -1 if unknown/stalled.
+  static int calcEtaSeconds(int remainingBytes, int bytesPerSec) {
+    _ensureLoaded();
+    final fn = _fnEta;
+    if (fn != null) {
+      return fn(remainingBytes, bytesPerSec);
+    }
+    if (remainingBytes <= 0) return 0;
+    if (bytesPerSec <= 0) return -1;
+    return (remainingBytes + bytesPerSec - 1) ~/ bytesPerSec;
+  }
+
+  /// Exact OG DefaultCategories.kt table from C++20 engine.
+  static List<({String name, String path, List<String> extensions})> defaultCategories(String baseDir) {
+    _ensureLoaded();
+    final fn = _fnDefaultCats;
+    if (fn == null) return const [];
+    final pBase = baseDir.toNativeUtf8();
+    final outBuf = calloc<ffi.Uint8>(4096).cast<Utf8>();
+    try {
+      if (fn(pBase, outBuf, 4096) <= 0) return const [];
+      final list = <({String name, String path, List<String> extensions})>[];
+      for (final line in outBuf.toDartString().split('\n')) {
+        final f = line.split('\t');
+        if (f.length >= 3) {
+          list.add((
+            name: f[0],
+            path: f[1],
+            extensions: f[2].split(' ').where((e) => e.isNotEmpty).toList(),
+          ));
+        }
+      }
+      return list;
+    } finally {
+      calloc.free(pBase);
+      calloc.free(outBuf);
     }
   }
 }

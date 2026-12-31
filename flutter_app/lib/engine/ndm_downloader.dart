@@ -79,12 +79,12 @@ class NdmDownloadManager {
     }
     final proxy = NdmStorage.loadProxyConfig();
     if (proxy.mode == 'Manual' && proxy.host.isNotEmpty && proxy.port.isNotEmpty) {
-      final host = targetUri.host.toLowerCase();
-      final excluded = proxy.excludePatterns
+      final patterns = proxy.excludePatterns
           .split(RegExp(r'[\s,;]+'))
           .where((p) => p.isNotEmpty)
-          .any((pat) => NdmFfi.wildcardMatch(host, pat));
-      if (!excluded) {
+          .toList();
+      final useProxy = NdmFfi.shouldUseProxy(targetUri.toString(), patterns);
+      if (useProxy) {
         if (proxy.type.toUpperCase() == 'SOCKS5') {
           throw Exception(
             'SOCKS5 proxy requires native socket transport (switch Proxy to HTTP or Direct).',
@@ -419,13 +419,17 @@ class NdmDownloadManager {
     final segDir = Directory('${workFile.path}_segs');
     if (!await segDir.exists()) await segDir.create(recursive: true);
 
-    final segSize = (totalBytes / threads).ceil();
-    final segFiles = List<File>.generate(threads, (i) => File('${segDir.path}/part_$i.bin'));
+    final ranges = NdmFfi.splitToRanges(
+      totalSize: totalBytes,
+      minPartSize: 1,
+      maxPartCount: threads,
+    );
+    final actualThreads = ranges.length;
+    final segFiles = List<File>.generate(actualThreads, (i) => File('${segDir.path}/part_$i.bin'));
 
-    if (item.parts.length != threads) {
-      item.parts = List.generate(threads, (i) {
-        final start = i * segSize;
-        final end = (start + segSize - 1).clamp(0, totalBytes - 1);
+    if (item.parts.length != actualThreads) {
+      item.parts = List.generate(actualThreads, (i) {
+        final (start, end) = ranges[i];
         return DemoPart(
           index: i + 1,
           startByte: start,
@@ -539,14 +543,18 @@ class NdmDownloadManager {
     item.speedBps = 0;
     onUpdate();
 
-    final outSink = workFile.openWrite(mode: FileMode.write);
-    for (final sf in segFiles) {
-      if (await sf.exists()) {
-        await outSink.addStream(sf.openRead());
+    final partPaths = segFiles.where((f) => f.existsSync()).map((f) => f.path).toList();
+    final nativeBytes = NdmFfi.mergeSegmentFiles(workFile.path, partPaths);
+    if (nativeBytes < 0) {
+      final outSink = workFile.openWrite(mode: FileMode.write);
+      for (final sf in segFiles) {
+        if (await sf.exists()) {
+          await outSink.addStream(sf.openRead());
+        }
       }
+      await outSink.flush();
+      await outSink.close();
     }
-    await outSink.flush();
-    await outSink.close();
 
     try {
       await segDir.delete(recursive: true);
@@ -758,8 +766,12 @@ class NdmDownloadManager {
     item.speedBps = bps;
     item.speedLabel = bps > 0 ? '${formatBytes(bps)}/s' : '0 B/s';
     if (totalBytes > 0 && bps > 0) {
-      final rem = ((totalBytes - received) / bps).round();
-      item.etaLabel = rem >= 60 ? '${rem ~/ 60}m ${rem % 60}s' : '${rem}s';
+      final rem = NdmFfi.calcEtaSeconds(totalBytes - received, bps);
+      if (rem >= 0) {
+        item.etaLabel = rem >= 60 ? '${rem ~/ 60}m ${rem % 60}s' : '${rem}s';
+      } else {
+        item.etaLabel = '—';
+      }
     } else {
       item.etaLabel = '—';
     }

@@ -100,6 +100,129 @@ NDM_API int32_t ndm_adblock_rule_count(void);
 // Returns 1 if URL should be blocked, 0 otherwise.
 NDM_API int32_t ndm_adblock_should_block(const char* url);
 
+// --- OG Core Utility Ports (v2.2) ---
+
+// Exact port of OG SplitToRange.kt. Writes contiguous [start, end] inclusive byte ranges.
+// Returns number of ranges written (>= 1), or negative on invalid args / buffer too small.
+NDM_API int32_t ndm_split_to_ranges(
+    int64_t total_size,
+    int64_t min_part_size,
+    int64_t max_part_count,
+    int64_t* out_starts,
+    int64_t* out_ends,
+    int32_t max_out
+);
+
+// Exact port of OG PartSplitSupport.kt (SAFE_ZONE_SIZE = 128 * 8192).
+// Returns 1 if split succeeded (writing reduced_to and new_from), 0 if not worth splitting.
+NDM_API int32_t ndm_split_part_midpoint(
+    int64_t safe_zone,
+    int64_t current_to,
+    int64_t* out_reduced_to,
+    int64_t* out_new_from
+);
+
+// Exact port of OG IncompleteFileUtil.kt (UTF-8 255-byte safe .dl-<id>.ndm.part suffix).
+// Returns 0 on success, negative on error.
+NDM_API int32_t ndm_incomplete_part_filename(
+    const char* filename,
+    int64_t download_id,
+    char* out_name,
+    size_t out_len
+);
+
+// Exact port of OG RangeHeaderExtractor.kt.
+// Parses "bytes start-end/total" (or without "bytes ", or with '*').
+// Unknown fields are set to -1. Returns 0 on success, negative if invalid.
+NDM_API int32_t ndm_parse_content_range(
+    const char* header_value,
+    int64_t* out_start,
+    int64_t* out_end,
+    int64_t* out_total
+);
+
+// Exact port of OG FilenameFixer.kt (strips path separators, control chars, caps UTF-8 bytes).
+// Returns 0 on success, negative on error.
+NDM_API int32_t ndm_sanitize_filename(
+    const char* raw_name,
+    char* out_name,
+    size_t out_len
+);
+
+// Parses Content-Disposition (RFC 5987 filename*=UTF-8''... and filename="..."/token) and sanitizes.
+// Returns 1 if extracted, 0 if absent, negative on error.
+NDM_API int32_t ndm_extract_filename_from_disposition(
+    const char* disposition,
+    char* out_name,
+    size_t out_len
+);
+
+// Validates http://, https://, ftp://, file:// URL with host. Returns 1 if valid, 0 otherwise.
+NDM_API int32_t ndm_is_valid_url(const char* url);
+
+// Exact port of OG StringUrlExtractor (line-by-line first, regex fallback, deduplicated).
+// Writes newline-separated URLs. Returns count >= 0, negative on error.
+NDM_API int32_t ndm_extract_urls(
+    const char* text,
+    char* out_buf,
+    size_t out_len
+);
+
+// Exact port of OG DownloadCredentialsFromCurl.extract.
+// Output lines:
+//   URL\t<url>
+//   HEADER\t<key>\t<value>
+//   USER\t<username>
+//   PASS\t<password>
+// Returns 1 if URL found, 0 if not, negative on error.
+NDM_API int32_t ndm_parse_curl(
+    const char* curl_cmd,
+    char* out_buf,
+    size_t out_len
+);
+
+// Exact port of OG DownloadCredentialsFromCurl.generateCurlCommands with POSIX single-quote escaping.
+// headers_lines: newline-separated "Key: Value" lines (may be empty/null).
+// Returns 0 on success, negative on error.
+NDM_API int32_t ndm_generate_curl(
+    const char* url,
+    const char* headers_lines,
+    const char* user,
+    const char* pass,
+    char* out_buf,
+    size_t out_len
+);
+
+// Exact port of OG ProxyManager.shouldUseProxyFor using wildcard match on newline-separated patterns.
+// Returns 1 if proxy should be used, 0 if excluded (direct).
+NDM_API int32_t ndm_should_use_proxy(
+    const char* url,
+    const char* exclude_patterns_lines
+);
+
+// Native buffered (256 KiB) sequential merge of part files into dest_path.
+// part_paths_lines: newline-separated absolute paths of part files in order.
+// Returns total bytes written >= 0, or negative error code.
+NDM_API int64_t ndm_merge_segment_files(
+    const char* dest_path,
+    const char* part_paths_lines
+);
+
+// Calculates ETA in seconds from remaining bytes and speed (bytes/sec). Returns -1 if unknown/stalled.
+NDM_API int64_t ndm_calc_eta_seconds(
+    int64_t remaining_bytes,
+    int64_t bytes_per_sec
+);
+
+// Exact OG DefaultCategories.kt extension table.
+// Output lines: "<Name>\t<base_dir>/<Name>\t<ext1 ext2 ...>"
+// Returns count (6) on success, negative on error.
+NDM_API int32_t ndm_default_categories_tsv(
+    const char* base_dir,
+    char* out_buf,
+    size_t out_len
+);
+
 #ifdef __cplusplus
 }
 #endif
