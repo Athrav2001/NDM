@@ -1436,7 +1436,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
               borderRadius: 20,
               padding: const EdgeInsets.all(8),
               onTap: () => _navigateTo(isBuiltIn ? _quickAccess[i].url : bookmark!.url),
-              onLongPress: isBuiltIn ? null : () => _openEditBookmarkSheet(existing: bookmark),
+              onLongPress: isBuiltIn
+                  ? () => _openLinkContextMenu(_quickAccess[i].url, title: _quickAccess[i].name)
+                  : () => _openEditBookmarkSheet(existing: bookmark),
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
