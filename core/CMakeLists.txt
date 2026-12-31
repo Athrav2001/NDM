@@ -17,6 +17,7 @@ add_library(neo_core STATIC
     src/adblock_engine.cpp
     src/update_checker.cpp
     src/engine.cpp
+    src/c_api.cpp
 )
 
 target_include_directories(neo_core PUBLIC

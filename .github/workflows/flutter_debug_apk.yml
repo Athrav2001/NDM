@@ -1,0 +1,74 @@
+name: NDM Flutter Debug APK
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-flutter-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Generate Android runner & set app name NDM
+        shell: bash
+        run: |
+          if [ ! -d "flutter_app/android" ]; then
+            flutter create --platforms=android --org com.neo --project-name neo_downloader_2 /tmp/ndm_scaffold
+            cp -r /tmp/ndm_scaffold/android flutter_app/android
+            rm -rf /tmp/ndm_scaffold
+          fi
+          MANIFEST="flutter_app/android/app/src/main/AndroidManifest.xml"
+          sed -i 's/android:label="[^"]*"/android:label="NDM"/g' "$MANIFEST"
+
+      - name: Get Flutter dependencies
+        working-directory: flutter_app
+        run: flutter pub get
+
+      - name: Analyze Dart code
+        working-directory: flutter_app
+        run: flutter analyze --no-fatal-infos
+
+      - name: Build Debug APKs
+        working-directory: flutter_app
+        run: flutter build apk --debug --split-per-abi
+
+      - name: Build Universal Debug APK
+        working-directory: flutter_app
+        run: flutter build apk --debug
+
+      - name: Rename universal APK clearly
+        working-directory: flutter_app/build/app/outputs/flutter-apk
+        run: |
+          if [ -f "app-debug.apk" ]; then
+            cp app-debug.apk NDM-universal-debug.apk
+          fi
+
+      - name: Upload NDM Debug APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: NDM-flutter-debug-apks
+          path: |
+            flutter_app/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk
+            flutter_app/build/app/outputs/flutter-apk/app-armeabi-v7a-debug.apk
+            flutter_app/build/app/outputs/flutter-apk/NDM-universal-debug.apk
+          if-no-files-found: warn
