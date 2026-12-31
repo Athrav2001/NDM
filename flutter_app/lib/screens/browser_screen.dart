@@ -108,12 +108,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _openTabsSheet() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final p = ctx.neo;
         return StatefulBuilder(
           builder: (ctx, setSheetState) => Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.78,
+            ),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
             decoration: BoxDecoration(
               color: p.surface,
               borderRadius: const BorderRadius.vertical(
@@ -124,12 +128,42 @@ class _BrowserScreenState extends State<BrowserScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                Center(
+                  child: Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: p.cardBorder,
+                      borderRadius: BorderRadius.circular(NeoRadii.pill),
+                    ),
+                  ),
+                ),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text('Tabs (${_tabs.length})',
                         style: TextStyle(
                             color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+                    const Spacer(),
+                    if (_tabs.length > 1)
+                      TextButton(
+                        onPressed: () {
+                          setState(() {
+                            _tabs
+                              ..clear()
+                              ..add(DemoBrowserTab(
+                                id: DateTime.now().millisecondsSinceEpoch,
+                                title: 'NDM Browser Home',
+                                url: '',
+                              ));
+                            _activeTabIndex = 0;
+                            _urlCtrl.clear();
+                          });
+                          setSheetState(() {});
+                        },
+                        child: Text('Close All', style: TextStyle(color: p.textSecondary)),
+                      ),
+                    const SizedBox(width: 4),
                     FilledButton.tonalIcon(
                       style: FilledButton.styleFrom(shape: const StadiumBorder()),
                       onPressed: () {
@@ -149,54 +183,172 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 12),
-                ...List.generate(_tabs.length, (i) {
-                  final t = _tabs[i];
-                  final selected = i == _activeTabIndex;
-                  return NeoCard(
-                    margin: const EdgeInsets.only(bottom: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                    borderColor: selected ? p.borderActive : null,
-                    onTap: () {
-                      setState(() {
-                        _activeTabIndex = i;
-                        _urlCtrl.text = t.url;
-                      });
-                      Navigator.pop(ctx);
-                    },
-                    child: Row(
-                      children: [
-                        Icon(Icons.public_rounded,
-                            color: selected ? p.accentBright : p.textSecondary, size: 20),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            t.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                                color: p.textPrimary, fontWeight: FontWeight.w600),
+                const SizedBox(height: 14),
+                Flexible(
+                  child: GridView.builder(
+                    shrinkWrap: true,
+                    itemCount: _tabs.length,
+                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 12,
+                      mainAxisSpacing: 12,
+                      childAspectRatio: 0.78,
+                    ),
+                    itemBuilder: (ctx, i) {
+                      final t = _tabs[i];
+                      final selected = i == _activeTabIndex;
+                      final isHome = t.url.isEmpty;
+                      final host = isHome ? 'New Tab' : (Uri.tryParse(t.url)?.host ?? t.url);
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(20),
+                        onTap: () {
+                          setState(() {
+                            _activeTabIndex = i;
+                            _urlCtrl.text = t.url;
+                          });
+                          Navigator.pop(ctx);
+                        },
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: p.surfaceAlt,
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(
+                              color: selected ? p.borderActive : p.cardBorder,
+                              width: selected ? 2.0 : 1.0,
+                            ),
+                          ),
+                          child: Column(
+                            children: [
+                              // Chrome-style tab card header
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(10, 6, 4, 4),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      isHome ? Icons.home_rounded : Icons.public_rounded,
+                                      size: 15,
+                                      color: selected ? p.accentBright : p.textSecondary,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        t.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    if (_tabs.length > 1)
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(999),
+                                        onTap: () {
+                                          setState(() {
+                                            _tabs.removeAt(i);
+                                            if (_activeTabIndex >= _tabs.length) {
+                                              _activeTabIndex = _tabs.length - 1;
+                                            }
+                                            _urlCtrl.text = _activeTab.url;
+                                          });
+                                          setSheetState(() {});
+                                        },
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(6),
+                                          child: Icon(Icons.close_rounded,
+                                              size: 15, color: p.textSecondary),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                              // Preview thumbnail body
+                              Expanded(
+                                child: Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.fromLTRB(6, 0, 6, 6),
+                                  decoration: BoxDecoration(
+                                    color: p.scaffoldBg,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: p.cardBorder, width: 0.6),
+                                  ),
+                                  child: isHome
+                                      ? Column(
+                                          mainAxisAlignment: MainAxisAlignment.center,
+                                          children: [
+                                            Container(
+                                              width: 38,
+                                              height: 38,
+                                              decoration: const BoxDecoration(
+                                                shape: BoxShape.circle,
+                                                gradient: LinearGradient(
+                                                  colors: [
+                                                    Color(0xFF6D28D9),
+                                                    Color(0xFFF97316),
+                                                  ],
+                                                ),
+                                              ),
+                                              child: const Icon(Icons.public_rounded,
+                                                  color: Colors.white, size: 20),
+                                            ),
+                                            const SizedBox(height: 8),
+                                            Text(
+                                              'NDM Home',
+                                              style: TextStyle(
+                                                color: p.textSecondary,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      : Padding(
+                                          padding: const EdgeInsets.all(10),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Container(
+                                                height: 8,
+                                                width: double.infinity,
+                                                decoration: BoxDecoration(
+                                                  color: p.surfaceAlt,
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              Container(
+                                                height: 8,
+                                                width: 72,
+                                                decoration: BoxDecoration(
+                                                  color: p.accentSoft,
+                                                  borderRadius: BorderRadius.circular(4),
+                                                ),
+                                              ),
+                                              const Spacer(),
+                                              Text(
+                                                host,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: p.textSecondary,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                        if (_tabs.length > 1)
-                          IconButton(
-                            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
-                            onPressed: () {
-                              setState(() {
-                                _tabs.removeAt(i);
-                                if (_activeTabIndex >= _tabs.length) {
-                                  _activeTabIndex = _tabs.length - 1;
-                                }
-                                _urlCtrl.text = _activeTab.url;
-                              });
-                              setSheetState(() {});
-                            },
-                            icon: Icon(Icons.close_rounded, color: p.textSecondary, size: 18),
-                          ),
-                      ],
-                    ),
-                  );
-                }),
+                      );
+                    },
+                  ),
+                ),
               ],
             ),
           ),
