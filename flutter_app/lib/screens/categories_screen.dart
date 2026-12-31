@@ -28,7 +28,7 @@ const List<IconData> kCuratedCategoryIcons = [
   Icons.photo_library_outlined, Icons.library_music_outlined, Icons.work_outline_rounded,
   Icons.school_outlined, Icons.terminal_rounded, Icons.camera_alt_outlined,
   Icons.graphic_eq_rounded, Icons.podcasts_rounded, Icons.slideshow_outlined,
-  Icons.table_chart_outlined, Icons.text_snippet_outlined, Icons.apk_install_rounded,
+  Icons.table_chart_outlined, Icons.text_snippet_outlined, Icons.install_mobile_rounded,
   Icons.folder_outlined, Icons.star_outline_rounded, Icons.favorite_border_rounded,
   Icons.bolt_rounded, Icons.public_rounded, Icons.layers_outlined,
   Icons.inventory_2_outlined, Icons.build_outlined, Icons.apps_rounded,

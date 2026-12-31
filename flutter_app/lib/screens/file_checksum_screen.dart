@@ -23,10 +23,9 @@ class _ChecksumEntry {
   _ChecksumEntry({
     required this.item,
     this.saved,
-    this.calculated,
     this.status = 'Waiting',
-    this.progress = 0,
-  });
+  })  : calculated = null,
+        progress = 0;
 }
 
 class _FileChecksumScreenState extends State<FileChecksumScreen> {
