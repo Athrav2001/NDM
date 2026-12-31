@@ -24,6 +24,10 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     companion object {
+        init {
+            System.loadLibrary("ndm_engine")
+        }
+
         private const val CHANNEL = "com.neo.ndm/android"
         private const val REQ_STORAGE = 2001
         private const val REQ_NOTIF = 2002

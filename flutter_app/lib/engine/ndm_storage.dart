@@ -116,6 +116,11 @@ class NdmStorage {
     return '$base/ndm_downloads.json';
   }
 
+  static String? queueSnapshotPath(int queueId) {
+    final base = _appDocsPath;
+    return base == null ? null : '$base/queue_$queueId.ndmq';
+  }
+
   static String? _nativePreferencePath(String key) {
     final base = _appDocsPath;
     if (base == null) return null;

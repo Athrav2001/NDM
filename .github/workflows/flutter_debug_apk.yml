@@ -52,6 +52,7 @@ jobs:
           mkdir -p "$KDIR" flutter_app/android/app/src/main/res/xml
           cp android_glue/MainActivity.kt "$KDIR/MainActivity.kt"
           cp android_glue/DownloadForegroundService.kt "$KDIR/DownloadForegroundService.kt"
+          cp android_glue/NativeEngineBridge.kt "$KDIR/NativeEngineBridge.kt"
           cp android_glue/BootReceiver.kt "$KDIR/BootReceiver.kt"
           cp android_glue/YtDlpBridge.kt "$KDIR/YtDlpBridge.kt"
           cp android_glue/FfmpegBridge.kt "$KDIR/FfmpegBridge.kt"

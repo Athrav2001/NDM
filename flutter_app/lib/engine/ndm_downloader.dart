@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import '../models/demo_models.dart';
 import 'ndm_android_bridge.dart';
@@ -26,6 +27,10 @@ class _ActiveTask {
   bool cancelled = false;
   bool deletePartOnCancel = false;
   final List<HttpClient> clients = [];
+}
+
+class _DownloadCancelled implements Exception {
+  const _DownloadCancelled();
 }
 
 class NdmDownloadManager {
@@ -143,6 +148,92 @@ class NdmDownloadManager {
     }
   }
 
+  String _headersForNativeTransport(DemoDownload item) {
+    final headers = <String, String>{};
+    if (item.userAgent.isNotEmpty) {
+      headers[HttpHeaders.userAgentHeader] = item.userAgent;
+    } else if (NdmStorage.userAgentPreset == 'iPhone') {
+      headers[HttpHeaders.userAgentHeader] =
+          'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1';
+    } else if (NdmStorage.userAgentPreset == 'Desktop') {
+      headers[HttpHeaders.userAgentHeader] =
+          'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
+    }
+    if (item.referer.isNotEmpty) headers[HttpHeaders.refererHeader] = item.referer;
+    if (item.username.isNotEmpty || item.password.isNotEmpty) {
+      headers[HttpHeaders.authorizationHeader] =
+          'Basic ${base64Encode(utf8.encode('${item.username}:${item.password}'))}';
+    }
+    for (final line in item.headersRaw.split('\n')) {
+      final colon = line.indexOf(':');
+      if (colon > 0) {
+        headers[line.substring(0, colon).trim()] = line.substring(colon + 1).trim();
+      }
+    }
+    return headers.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+  }
+
+  Future<({int status, int bytesWritten})> _nativeGetToFile({
+    required DemoDownload item,
+    required _ActiveTask task,
+    required Uri uri,
+    required String path,
+    int rangeStart = -1,
+    int rangeEnd = -1,
+    bool append = false,
+    String? headersOverride,
+  }) async {
+    final downloadId = item.id;
+    final url = uri.toString();
+    final headersLines = headersOverride ?? _headersForNativeTransport(item);
+    final speedLimitBps = getEffectiveSpeedLimitBps(item);
+    final result = await Isolate.run(() => NdmFfi.downloadHttpToFile(
+          downloadId: downloadId,
+          url: url,
+          headersLines: headersLines,
+          destPath: path,
+          rangeStart: rangeStart,
+          rangeEnd: rangeEnd,
+          speedLimitBps: speedLimitBps,
+          append: append,
+        ));
+    if (task.cancelled) throw const _DownloadCancelled();
+    if (result.result != 0 || result.httpStatus >= 400) {
+      throw HttpException(
+        'HTTP transport failed (status ${result.httpStatus}, code ${result.result})',
+        uri: uri,
+      );
+    }
+    return (status: result.httpStatus, bytesWritten: result.bytesWritten);
+  }
+
+  Future<List<int>> _getResourceBytes(
+    DemoDownload item,
+    _ActiveTask task,
+    Uri uri,
+  ) async {
+    if (NdmFfi.isLoaded && NdmStorage.loadProxyConfig().mode != 'Manual' && !NdmStorage.ignoreSslCertificates) {
+      final path = '${Directory.systemTemp.path}/ndm_${item.id}_${DateTime.now().microsecondsSinceEpoch}.tmp';
+      await _nativeGetToFile(item: item, task: task, uri: uri, path: path);
+      try {
+        return await File(path).readAsBytes();
+      } finally {
+        try { await File(path).delete(); } catch (_) {}
+      }
+    }
+    final client = _createClient(uri, item);
+    task.clients.add(client);
+    try {
+      final req = await client.getUrl(uri);
+      _applyHeaders(req, item);
+      final res = await req.close();
+      if (res.statusCode >= 400) throw HttpException('HTTP ${res.statusCode}', uri: uri);
+      return await res.expand((chunk) => chunk).toList();
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   void _pumpPending() {
     final limit = NdmStorage.maxConcurrentDownloads;
     while (_pendingQueue.isNotEmpty && (limit == 0 || _tasks.length < limit)) {
@@ -153,20 +244,87 @@ class NdmDownloadManager {
     }
   }
 
+  int _queueId(DemoDownload item) {
+    var hash = 0x811c9dc5;
+    for (final unit in item.queueName.codeUnits) {
+      hash = ((hash ^ unit) * 0x01000193) & 0x7fffffff;
+    }
+    return hash;
+  }
+
+  void restoreQueueSnapshots(List<DemoDownload> downloads) {
+    if (!NdmFfi.isLoaded) return;
+    _itemsById.addEntries(downloads.map((item) => MapEntry(item.id, item)));
+    final groups = <int, List<DemoDownload>>{};
+    for (final item in downloads) {
+      groups.putIfAbsent(_queueId(item), () => []).add(item);
+    }
+    for (final entry in groups.entries) {
+      final path = NdmStorage.queueSnapshotPath(entry.key);
+      final saved = path == null ? null : NdmFfi.queueLoadSnapshot(path, entry.value.length);
+      final byId = {for (final item in entry.value) item.id: item};
+      final order = <int>[];
+      if (saved != null && saved.result >= 0) {
+        for (final id in saved.ids) {
+          if (byId.containsKey(id) && !order.contains(id)) order.add(id);
+        }
+      }
+      for (final item in entry.value) {
+        if (!order.contains(item.id) && item.status != DownloadStatus.completed && item.status != DownloadStatus.failed) {
+          order.add(item.id);
+        }
+      }
+      NdmFfi.queueSetRunning(entry.key, false);
+      for (final id in order) {
+        NdmFfi.queueAdd(entry.key, id);
+        final item = byId[id]!;
+        if (item.status == DownloadStatus.downloading || item.status == DownloadStatus.audio || item.status == DownloadStatus.merging || item.status == DownloadStatus.retrying) {
+          item.status = DownloadStatus.paused;
+          item.speedBps = 0;
+          item.speedLabel = 'Paused';
+        }
+      }
+    }
+  }
+
+  void _persistNativeQueue(DemoDownload item) {
+    final queueId = _queueId(item);
+    final path = NdmStorage.queueSnapshotPath(queueId);
+    if (path == null) return;
+    final ids = _itemsById.values
+        .where((d) => _queueId(d) == queueId && d.status != DownloadStatus.completed && d.status != DownloadStatus.failed)
+        .map((d) => d.id)
+        .toList();
+    NdmFfi.queueSaveSnapshot(path, queueId, NdmStorage.maxConcurrentDownloads, true, ids);
+  }
+
+  void _pumpNativeQueue(DemoDownload item) {
+    final queueId = _queueId(item);
+    while (true) {
+      final id = NdmFfi.queueStartNext(queueId, NdmStorage.maxConcurrentDownloads);
+      if (id < 0) break;
+      final next = _itemsById[id];
+      if (next == null) {
+        NdmFfi.queueFinish(queueId, id);
+        continue;
+      }
+      _runDownload(next);
+    }
+  }
+
   Future<void> startDownload(DemoDownload item) async {
     if (_tasks.containsKey(item.id)) return;
     _itemsById[item.id] = item;
     if (NdmFfi.isLoaded) {
-      final scheduled = NdmFfi.schedulerStart(item.id, NdmStorage.maxConcurrentDownloads);
-      if (scheduled == 0) {
-        item.status = DownloadStatus.queued;
-        item.speedLabel = 'Waiting slot…';
-        item.speedBps = 0;
-        item.etaLabel = '—';
-        onUpdate();
-        return;
-      }
-      if (scheduled == 1) await _runDownload(item);
+      NdmFfi.queueSetRunning(_queueId(item), true);
+      NdmFfi.queueAdd(_queueId(item), item.id);
+      _persistNativeQueue(item);
+      item.status = DownloadStatus.queued;
+      item.speedLabel = 'Waiting slot…';
+      item.speedBps = 0;
+      item.etaLabel = '—';
+      onUpdate();
+      _pumpNativeQueue(item);
       return;
     }
     _pendingQueue.removeWhere((e) => e.id == item.id);
@@ -241,9 +399,9 @@ class NdmDownloadManager {
       NdmFfi.speedLimitReset(item.id);
       NdmFfi.retryReset(item.id);
       if (NdmFfi.isLoaded) {
-        final promotedId = NdmFfi.schedulerFinish(item.id);
-        final promoted = _itemsById[promotedId];
-        if (promoted != null) _runDownload(promoted);
+        NdmFfi.queueFinish(_queueId(item), item.id);
+        _persistNativeQueue(item);
+        _pumpNativeQueue(item);
       } else {
         _pumpPending();
       }
@@ -290,7 +448,14 @@ class NdmDownloadManager {
       _applyHeaders(headReq, item);
       final headRes = await headReq.close();
       headStatus = headRes.statusCode;
-      totalBytes = headRes.contentLength > 0 ? headRes.contentLength : 0;
+      final responseHeaders = <String, String>{};
+      headRes.headers.forEach((name, values) => responseHeaders[name] = values.join(', '));
+      final responseInfo = NdmFfi.isLoaded
+          ? NdmFfi.httpResponseInfo(headStatus, item.url, responseHeaders)
+          : null;
+      totalBytes = responseInfo != null && responseInfo.contentLength >= 0
+          ? responseInfo.contentLength
+          : (headRes.contentLength > 0 ? headRes.contentLength : 0);
       acceptRanges = (headRes.headers.value('accept-ranges') ?? '').toLowerCase() == 'bytes';
       newEtag = headRes.headers.value(HttpHeaders.etagHeader) ?? '';
       newLastMod = headRes.headers.value(HttpHeaders.lastModifiedHeader) ?? '';
@@ -298,7 +463,10 @@ class NdmDownloadManager {
       contentType = headRes.headers.value(HttpHeaders.contentTypeHeader) ?? '';
       if (newLastMod.isNotEmpty) {
         try {
-          serverLastModified = HttpDate.parse(newLastMod);
+          final epochMs = NdmFfi.isLoaded ? NdmFfi.parseLastModifiedMs(newLastMod) : -1;
+          serverLastModified = epochMs >= 0
+              ? DateTime.fromMillisecondsSinceEpoch(epochMs)
+              : HttpDate.parse(newLastMod);
         } catch (_) {}
       }
       await headRes.drain<void>();
@@ -312,7 +480,9 @@ class NdmDownloadManager {
 
     // Auto-extract filename from Content-Disposition (RFC 5987 + quoted) via C++20
     if (item.progress == 0 && contentDisposition.isNotEmpty) {
-      final extracted = NdmFfi.extractFilenameFromDisposition(contentDisposition);
+      final extracted = NdmFfi.isLoaded
+          ? NdmFfi.httpResponseInfo(headStatus, item.url, {'content-disposition': contentDisposition, 'content-type': contentType}).filename
+          : NdmFfi.extractFilenameFromDisposition(contentDisposition);
       if (extracted != null && extracted.isNotEmpty) {
         item.name = extracted;
       }
@@ -453,23 +623,32 @@ class NdmDownloadManager {
       onUpdate();
       final audioPath = '${finalFile.path}.paired.${item.pairedAudioExt.isNotEmpty ? item.pairedAudioExt : "m4a"}';
       final audioFile = File(audioPath);
-      final ac = _createClient(Uri.parse(item.pairedAudioUrl), item);
-      task.clients.add(ac);
-      try {
-        final aReq = await ac.getUrl(Uri.parse(item.pairedAudioUrl));
-        for (final line in item.pairedAudioHeaders.split('\n')) {
-          final idx = line.indexOf(':');
-          if (idx > 0) {
-            aReq.headers.set(line.substring(0, idx).trim(), line.substring(idx + 1).trim());
+      final audioUri = Uri.parse(item.pairedAudioUrl);
+      if (NdmFfi.isLoaded && NdmStorage.loadProxyConfig().mode != 'Manual' && !NdmStorage.ignoreSslCertificates) {
+        await _nativeGetToFile(
+          item: item,
+          task: task,
+          uri: audioUri,
+          path: audioFile.path,
+          headersOverride: item.pairedAudioHeaders,
+        );
+      } else {
+        final ac = _createClient(audioUri, item);
+        task.clients.add(ac);
+        try {
+          final aReq = await ac.getUrl(audioUri);
+          for (final line in item.pairedAudioHeaders.split('\n')) {
+            final idx = line.indexOf(':');
+            if (idx > 0) {
+              aReq.headers.set(line.substring(0, idx).trim(), line.substring(idx + 1).trim());
+            }
           }
+          final aRes = await aReq.close();
+          if (aRes.statusCode >= 400) throw HttpException('Audio HTTP ${aRes.statusCode}', uri: audioUri);
+          await aRes.pipe(audioFile.openWrite());
+        } finally {
+          ac.close(force: true);
         }
-        final aRes = await aReq.close();
-        if (aRes.statusCode < 400) {
-          final aSink = audioFile.openWrite();
-          await aRes.pipe(aSink);
-        }
-      } finally {
-        ac.close(force: true);
       }
       if (!task.cancelled && await audioFile.exists() && await audioFile.length() > 0) {
         item.status = DownloadStatus.merging;
@@ -511,6 +690,11 @@ class NdmDownloadManager {
     File workFile,
     int totalBytes,
   ) async {
+    final proxy = NdmStorage.loadProxyConfig();
+    if (NdmFfi.isLoaded && proxy.mode != 'Manual' && !NdmStorage.ignoreSslCertificates) {
+      await _downloadSingleStreamNative(item, task, uri, workFile, totalBytes);
+      return;
+    }
     final existingLen = await workFile.exists() ? await workFile.length() : 0;
     final client = _createClient(uri, item);
     task.clients.add(client);
@@ -567,6 +751,67 @@ class NdmDownloadManager {
     }
   }
 
+  Future<void> _downloadSingleStreamNative(
+    DemoDownload item,
+    _ActiveTask task,
+    Uri uri,
+    File workFile,
+    int totalBytes,
+  ) async {
+    final existingLen = await workFile.exists() ? await workFile.length() : 0;
+    final append = existingLen > 0 && item.resumeSupport == 'Yes';
+    final rangeStart = append ? existingLen : -1;
+    final downloadId = item.id;
+    final url = uri.toString();
+    final headersLines = _headersForNativeTransport(item);
+    final destPath = workFile.path;
+    final speedLimitBps = getEffectiveSpeedLimitBps(item);
+    int lastBytes = existingLen;
+    int lastAt = DateTime.now().millisecondsSinceEpoch;
+    final timer = Timer.periodic(const Duration(milliseconds: 350), (_) {
+      if (task.cancelled) return;
+      final current = NdmFfi.fileSizeBytes(workFile.path);
+      if (current < 0) return;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final elapsed = now - lastAt;
+      final speed = elapsed > 0 ? ((current - lastBytes) * 1000 / elapsed).round() : 0;
+      if (elapsed >= 300) {
+        lastBytes = current;
+        lastAt = now;
+      }
+      _updateProgress(item, current, totalBytes, speed);
+    });
+
+    try {
+      final result = await Isolate.run(() => NdmFfi.downloadHttpToFile(
+            downloadId: downloadId,
+            url: url,
+            headersLines: headersLines,
+            destPath: destPath,
+            rangeStart: rangeStart,
+            rangeEnd: -1,
+            speedLimitBps: speedLimitBps,
+            append: append,
+          ));
+      if (task.cancelled) return;
+      if (result.result != 0 || result.httpStatus >= 400) {
+        throw HttpException(
+          'HTTP transport failed (status ${result.httpStatus}, code ${result.result})',
+          uri: uri,
+        );
+      }
+      final received = NdmFfi.fileSizeBytes(workFile.path);
+      final finalSize = received >= 0 ? received : existingLen + result.bytesWritten;
+      final resolvedTotal = totalBytes > 0 ? totalBytes : finalSize;
+      item.sizeBytes = resolvedTotal;
+      item.totalLabel = resolvedTotal > 0 ? formatBytes(resolvedTotal) : 'Unknown';
+      item.resumeSupport = result.httpStatus == 206 || item.resumeSupport == 'Yes' ? 'Yes' : 'No';
+      _updateProgress(item, finalSize, resolvedTotal, 0);
+    } finally {
+      timer.cancel();
+    }
+  }
+
   Future<void> _downloadSegmented(
     DemoDownload item,
     _ActiveTask task,
@@ -584,6 +829,7 @@ class NdmDownloadManager {
       maxPartCount: threads,
     );
     final actualThreads = ranges.length;
+    threads = actualThreads;
     final segFiles = List<File>.generate(actualThreads, (i) => File('${segDir.path}/part_$i.bin'));
 
     if (item.parts.length != actualThreads) {
@@ -646,41 +892,52 @@ class NdmDownloadManager {
         final end = part.endByte;
         if (start > end) return;
 
-        final client = _createClient(uri, item);
-        task.clients.add(client);
-        final req = await client.getUrl(uri);
-        _applyHeaders(req, item);
-        req.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
-        final res = await req.close();
-        if (res.statusCode >= 400) {
-          await res.drain<void>();
-          throw HttpException('Part #${i + 1} HTTP ${res.statusCode}', uri: uri);
-        }
-
-        final isPartial = res.statusCode == 206;
-        final sink = segFiles[i].openWrite(
-          mode: (isPartial && partBytes[i] > 0) ? FileMode.append : FileMode.write,
-        );
-        if (!isPartial) partBytes[i] = 0;
-
-        try {
-          await for (final chunk in res) {
-            if (task.cancelled) break;
-            sink.add(chunk);
-            partBytes[i] += chunk.length;
-
-            final limitBps = getEffectiveSpeedLimitBps(item);
-            if (limitBps > 0) {
-              final delayMs = NdmFfi.speedLimitDelayMs(item.id, chunk.length, limitBps);
-              if (delayMs > 0) {
-                await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500)));
+        if (NdmFfi.isLoaded &&
+            NdmStorage.loadProxyConfig().mode != 'Manual' &&
+            !NdmStorage.ignoreSslCertificates) {
+          final result = await _nativeGetToFile(
+            item: item,
+            task: task,
+            uri: uri,
+            path: segFiles[i].path,
+            rangeStart: start,
+            rangeEnd: end,
+            append: partBytes[i] > 0,
+          );
+          if (result.status != 206) partBytes[i] = 0;
+          partBytes[i] = (await segFiles[i].length()).clamp(0, partTotals[i]);
+        } else {
+          final client = _createClient(uri, item);
+          task.clients.add(client);
+          final req = await client.getUrl(uri);
+          _applyHeaders(req, item);
+          req.headers.set(HttpHeaders.rangeHeader, 'bytes=$start-$end');
+          final res = await req.close();
+          if (res.statusCode >= 400) {
+            await res.drain<void>();
+            throw HttpException('Part #${i + 1} HTTP ${res.statusCode}', uri: uri);
+          }
+          final isPartial = res.statusCode == 206;
+          final sink = segFiles[i].openWrite(
+            mode: (isPartial && partBytes[i] > 0) ? FileMode.append : FileMode.write,
+          );
+          if (!isPartial) partBytes[i] = 0;
+          try {
+            await for (final chunk in res) {
+              if (task.cancelled) break;
+              sink.add(chunk);
+              partBytes[i] += chunk.length;
+              final limitBps = getEffectiveSpeedLimitBps(item);
+              if (limitBps > 0) {
+                final delayMs = NdmFfi.speedLimitDelayMs(item.id, chunk.length, limitBps);
+                if (delayMs > 0) await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500)));
               }
             }
+          } finally {
+            await sink.flush();
+            await sink.close();
+            client.close(force: true);
           }
-        } finally {
-          await sink.flush();
-          await sink.close();
-          client.close(force: true);
         }
       }));
     } finally {
@@ -726,20 +983,9 @@ class NdmDownloadManager {
     onUpdate();
 
     final uri = Uri.parse(item.url);
-    final client = _createClient(uri, item);
-    task.clients.add(client);
-
     String playlistText;
     String activeUrl = item.url;
-    try {
-      final req = await client.getUrl(uri);
-      _applyHeaders(req, item);
-      final res = await req.close();
-      if (res.statusCode >= 400) throw HttpException('HLS HTTP ${res.statusCode}', uri: uri);
-      playlistText = await utf8.decodeStream(res);
-    } finally {
-      client.close(force: true);
-    }
+    playlistText = utf8.decode(await _getResourceBytes(item, task, uri));
 
     var parsed = NdmFfi.parseHlsPlaylist(playlistText, activeUrl);
     if (parsed == null) throw Exception('Invalid HLS playlist');
@@ -753,17 +999,7 @@ class NdmDownloadManager {
       // Pick highest bandwidth variant automatically if user passed master URL directly
       parsed.variants.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
       activeUrl = parsed.variants.first.url;
-      final subClient = _createClient(Uri.parse(activeUrl), item);
-      task.clients.add(subClient);
-      try {
-        final req = await subClient.getUrl(Uri.parse(activeUrl));
-        _applyHeaders(req, item);
-        final res = await req.close();
-        if (res.statusCode >= 400) throw HttpException('Variant HTTP ${res.statusCode}');
-        playlistText = await utf8.decodeStream(res);
-      } finally {
-        subClient.close(force: true);
-      }
+      playlistText = utf8.decode(await _getResourceBytes(item, task, Uri.parse(activeUrl)));
       parsed = NdmFfi.parseHlsPlaylist(playlistText, activeUrl);
       if (parsed == null || parsed.isMaster) {
         throw Exception('Could not resolve HLS media segments');
@@ -778,22 +1014,9 @@ class NdmDownloadManager {
         throw Exception('Unsupported HLS encryption method: ${method.isEmpty ? "UNKNOWN" : method}');
       }
       final keyUri = Uri.parse(parsed.keyUri!);
-      final kc = _createClient(keyUri, item);
-      task.clients.add(kc);
-      try {
-        final req = await kc.getUrl(keyUri);
-        _applyHeaders(req, item);
-        final res = await req.close();
-        if (res.statusCode >= 400) throw HttpException('HLS key HTTP ${res.statusCode}');
-        final bytes = <int>[];
-        await for (final chunk in res) {
-          bytes.addAll(chunk);
-        }
-        if (bytes.length != 16) throw Exception('Invalid AES-128 key length: ${bytes.length}');
-        aesKey = bytes;
-      } finally {
-        kc.close(force: true);
-      }
+      final bytes = await _getResourceBytes(item, task, keyUri);
+      if (bytes.length != 16) throw Exception('Invalid AES-128 key length: ${bytes.length}');
+      aesKey = bytes;
       if (parsed.keyIvHex != null && parsed.keyIvHex!.isNotEmpty) {
         var hex = parsed.keyIvHex!.toLowerCase();
         if (hex.startsWith('0x')) hex = hex.substring(2);
@@ -841,23 +1064,40 @@ class NdmDownloadManager {
           continue;
         }
         final segUri = Uri.parse(urls[idx]);
-        final c = _createClient(segUri, item);
-        task.clients.add(c);
-        try {
-          final req = await c.getUrl(segUri);
-          _applyHeaders(req, item);
-          final res = await req.close();
-          if (res.statusCode >= 400) throw HttpException('Seg $idx HTTP ${res.statusCode}');
-          final encMode = aesKey != null && (!hasInit || idx > 0);
-          final writeTarget = encMode ? File('${tmpDir.path}/enc_$idx.bin') : segFile;
-          final sink = writeTarget.openWrite();
-          await for (final chunk in res) {
-            if (task.cancelled) break;
-            sink.add(chunk);
-            totalReceived += chunk.length;
+        final encMode = aesKey != null && (!hasInit || idx > 0);
+        final writeTarget = encMode ? File('${tmpDir.path}/enc_$idx.bin') : segFile;
+        if (NdmFfi.isLoaded &&
+            NdmStorage.loadProxyConfig().mode != 'Manual' &&
+            !NdmStorage.ignoreSslCertificates) {
+          final result = await _nativeGetToFile(
+            item: item,
+            task: task,
+            uri: segUri,
+            path: writeTarget.path,
+          );
+          totalReceived += result.bytesWritten;
+        } else {
+          final c = _createClient(segUri, item);
+          task.clients.add(c);
+          try {
+            final req = await c.getUrl(segUri);
+            _applyHeaders(req, item);
+            final res = await req.close();
+            if (res.statusCode >= 400) throw HttpException('Seg $idx HTTP ${res.statusCode}');
+            final sink = writeTarget.openWrite();
+            await for (final chunk in res) {
+              if (task.cancelled) break;
+              sink.add(chunk);
+              totalReceived += chunk.length;
+            }
+            await sink.flush();
+            await sink.close();
+          } finally {
+            c.close(force: true);
           }
-          await sink.flush();
-          await sink.close();
+        }
+        if (task.cancelled) break;
+        try {
           final keyBytes = aesKey;
           if (encMode && keyBytes != null && !task.cancelled) {
             final seqNum = mediaSeq + (hasInit ? idx - 1 : idx);
@@ -896,7 +1136,7 @@ class NdmDownloadManager {
             onUpdate();
           }
         } finally {
-          c.close(force: true);
+          // The native transport owns its file handle; Dart fallback closes above.
         }
       }
     }));
@@ -931,17 +1171,9 @@ class NdmDownloadManager {
       item.status = DownloadStatus.audio;
       item.speedLabel = 'Downloading HLS audio…';
       onUpdate();
-      final aClient = _createClient(Uri.parse(hlsAudioPlaylistUrl), item);
-      task.clients.add(aClient);
       String aText = '';
-      try {
-        final req = await aClient.getUrl(Uri.parse(hlsAudioPlaylistUrl));
-        _applyHeaders(req, item);
-        final res = await req.close();
-        if (res.statusCode < 400) aText = await utf8.decodeStream(res);
-      } finally {
-        aClient.close(force: true);
-      }
+      final aPlaylistUri = Uri.parse(hlsAudioPlaylistUrl);
+      aText = utf8.decode(await _getResourceBytes(item, task, aPlaylistUri));
       final aParsed = aText.isNotEmpty ? NdmFfi.parseHlsPlaylist(aText, hlsAudioPlaylistUrl) : null;
       if (aParsed != null && !aParsed.isMaster && aParsed.segments.isNotEmpty && !task.cancelled) {
         final aTmp = Directory('$finalPath.hls_aud_tmp');
@@ -953,18 +1185,24 @@ class NdmDownloadManager {
         final aSegFiles = <File>[];
         for (int i = 0; i < aUrls.length && !task.cancelled; i++) {
           final sf = File('${aTmp.path}/aseg_$i.bin');
-          final sc = _createClient(Uri.parse(aUrls[i]), item);
-          task.clients.add(sc);
-          try {
-            final req = await sc.getUrl(Uri.parse(aUrls[i]));
-            _applyHeaders(req, item);
-            final res = await req.close();
-            if (res.statusCode < 400) {
-              await res.pipe(sf.openWrite());
-              aSegFiles.add(sf);
+          final segmentUri = Uri.parse(aUrls[i]);
+          if (NdmFfi.isLoaded && NdmStorage.loadProxyConfig().mode != 'Manual' && !NdmStorage.ignoreSslCertificates) {
+            await _nativeGetToFile(item: item, task: task, uri: segmentUri, path: sf.path);
+            if (await sf.exists() && await sf.length() > 0) aSegFiles.add(sf);
+          } else {
+            final sc = _createClient(segmentUri, item);
+            task.clients.add(sc);
+            try {
+              final req = await sc.getUrl(segmentUri);
+              _applyHeaders(req, item);
+              final res = await req.close();
+              if (res.statusCode < 400) {
+                await res.pipe(sf.openWrite());
+                aSegFiles.add(sf);
+              }
+            } finally {
+              sc.close(force: true);
             }
-          } finally {
-            sc.close(force: true);
           }
         }
         if (aSegFiles.isNotEmpty && !task.cancelled) {
@@ -1001,7 +1239,7 @@ class NdmDownloadManager {
       item.status = DownloadStatus.merging;
       item.speedLabel = 'Remuxing MP4 (FFmpeg)…';
       onUpdate();
-      final mp4Path = '${outputFile.path.substring(0, outputFile.path.length - 3)}.mp4';
+      final mp4Path = NdmFfi.replaceExtension(outputFile.path, 'mp4');
       final ok = await NdmAndroidBridge.remuxToMp4(outputFile.path, mp4Path);
       if (ok && await File(mp4Path).exists()) {
         try {
@@ -1049,7 +1287,10 @@ class NdmDownloadManager {
   }
 
   void _updateProgress(DemoDownload item, int received, int totalBytes, int bps) {
-    final prog = totalBytes > 0 ? (received / totalBytes).clamp(0.0, 1.0) : 0.0;
+    final progressPercent = totalBytes > 0
+        ? (NdmFfi.isLoaded ? NdmFfi.calcPercent(received, totalBytes) : (received * 100 ~/ totalBytes)).clamp(0, 100)
+        : 0;
+    final prog = progressPercent / 100.0;
     item.progress = prog;
     item.downloadedLabel = formatBytes(received);
     item.speedBps = bps;
@@ -1068,8 +1309,8 @@ class NdmDownloadManager {
     NdmAndroidBridge.updateForegroundNotification(
       activeCount: _tasks.length,
       title: item.name,
-      text: '${(prog * 100).round()}% · ${item.speedLabel}',
-      progressPercent: (prog * 100).round(),
+      text: '$progressPercent% · ${item.speedLabel}',
+      progressPercent: progressPercent,
     );
   }
 
@@ -1077,9 +1318,9 @@ class NdmDownloadManager {
     if (NdmFfi.isLoaded) {
       final task = _tasks[id];
       if (task == null) {
-        final cancelled = NdmFfi.schedulerCancel(id);
-        if (cancelled.result == 0) {
-          final item = _itemsById[id];
+        final item = _itemsById[id];
+        if (item != null && NdmFfi.queueRemove(_queueId(item), id) == 1) {
+          _persistNativeQueue(item);
           if (item != null) {
             item.status = DownloadStatus.paused;
             item.speedBps = 0;
@@ -1088,11 +1329,11 @@ class NdmDownloadManager {
             onUpdate();
           }
         }
-        final promoted = _itemsById[cancelled.promotedId];
-        if (promoted != null) _runDownload(promoted);
+        if (item != null) _pumpNativeQueue(item);
         return;
       }
       task.cancelled = true;
+      NdmFfi.cancelHttpDownload(id);
       task.deletePartOnCancel = NdmStorage.deletePartialOnCancel;
       for (final c in task.clients) {
         try {

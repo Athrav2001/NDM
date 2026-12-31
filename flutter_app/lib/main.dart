@@ -178,6 +178,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         );
       },
     );
+    _manager.restoreQueueSnapshots(_downloads);
     _manager.refreshMissingStatus(_downloads);
 
     NdmAndroidBridge.setEventHandler(
