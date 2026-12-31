@@ -85,6 +85,11 @@ class MainActivity : FlutterActivity() {
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = ch
 
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "ndm/native_webview",
+            NdmNativeWebViewFactory(flutterEngine.dartExecutor.binaryMessenger),
+        )
+
         if (!notifReceiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(DownloadForegroundService.ACTION_PAUSE_ALL_BROADCAST)
@@ -100,6 +105,11 @@ class MainActivity : FlutterActivity() {
 
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
+                "setAdBlockHosts" -> {
+                    val hosts = call.argument<List<String>>("hosts") ?: emptyList()
+                    NdmAdBlocker.setDynamicHosts(hosts)
+                    result.success(true)
+                }
                 "getInitialSharedUrl" -> {
                     val u = initialSharedUrl
                     initialSharedUrl = null

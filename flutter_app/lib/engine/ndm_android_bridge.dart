@@ -198,4 +198,12 @@ class NdmAndroidBridge {
       return false;
     }
   }
+
+  static Future<bool> setAdBlockHosts(List<String> hosts) async {
+    try {
+      return await _ch.invokeMethod<bool>('setAdBlockHosts', {'hosts': hosts}) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

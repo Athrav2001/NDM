@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/proxy_config_dialog.dart';
+import 'ndm_ffi.dart';
 
 class StoredCategoryRule {
   String name;
@@ -478,7 +479,16 @@ class NdmStorage {
           onCompletion: m['onCompletion'] as String? ?? 'Do Nothing',
           duplicateStrategy: m['duplicateStrategy'] as int? ?? 0,
           useFfmpegMp4Conversion: m['useFfmpegMp4Conversion'] as bool? ?? true,
-          isMissingOnDisk: m['isMissingOnDisk'] as bool? ?? false,
+          isMissingOnDisk: () {
+            final saved = m['isMissingOnDisk'] as bool? ?? false;
+            final statusName = m['status'] as String? ?? 'paused';
+            if (statusName == 'completed') {
+              final folder = m['folder'] as String? ?? '/storage/emulated/0/Download/NDM';
+              final name = m['name'] as String? ?? 'download';
+              return !NdmFfi.fileExistsOnDisk('$folder/$name');
+            }
+            return saved;
+          }(),
           etag: m['etag'] as String? ?? '',
           lastModified: m['lastModified'] as String? ?? '',
           pairedAudioUrl: m['pairedAudioUrl'] as String? ?? '',

@@ -709,8 +709,12 @@ class NdmDownloadManager {
     var parsed = NdmFfi.parseHlsPlaylist(playlistText, activeUrl);
     if (parsed == null) throw Exception('Invalid HLS playlist');
 
+    String? hlsAudioPlaylistUrl;
     if (parsed.isMaster) {
       if (parsed.variants.isEmpty) throw Exception('No HLS variants in master playlist');
+      if (parsed.audioTracks.isNotEmpty) {
+        hlsAudioPlaylistUrl = parsed.audioTracks.first.url;
+      }
       // Pick highest bandwidth variant automatically if user passed master URL directly
       parsed.variants.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
       activeUrl = parsed.variants.first.url;
@@ -887,15 +891,85 @@ class NdmDownloadManager {
     } catch (_) {}
 
     File outputFile = finalFile;
-    if (item.useFfmpegMp4Conversion && finalFile.path.toLowerCase().endsWith('.ts')) {
+    if (hlsAudioPlaylistUrl != null && !task.cancelled) {
+      item.status = DownloadStatus.audio;
+      item.speedLabel = 'Downloading HLS audio…';
+      onUpdate();
+      final aClient = _createClient(Uri.parse(hlsAudioPlaylistUrl), item);
+      task.clients.add(aClient);
+      String aText = '';
+      try {
+        final req = await aClient.getUrl(Uri.parse(hlsAudioPlaylistUrl));
+        _applyHeaders(req, item);
+        final res = await req.close();
+        if (res.statusCode < 400) aText = await utf8.decodeStream(res);
+      } finally {
+        aClient.close(force: true);
+      }
+      final aParsed = aText.isNotEmpty ? NdmFfi.parseHlsPlaylist(aText, hlsAudioPlaylistUrl) : null;
+      if (aParsed != null && !aParsed.isMaster && aParsed.segments.isNotEmpty && !task.cancelled) {
+        final aTmp = Directory('$finalPath.hls_aud_tmp');
+        if (!await aTmp.exists()) await aTmp.create(recursive: true);
+        final aUrls = <String>[
+          if (aParsed.initUrl != null) aParsed.initUrl!,
+          ...aParsed.segments,
+        ];
+        final aSegFiles = <File>[];
+        for (int i = 0; i < aUrls.length && !task.cancelled; i++) {
+          final sf = File('${aTmp.path}/aseg_$i.bin');
+          final sc = _createClient(Uri.parse(aUrls[i]), item);
+          task.clients.add(sc);
+          try {
+            final req = await sc.getUrl(Uri.parse(aUrls[i]));
+            _applyHeaders(req, item);
+            final res = await req.close();
+            if (res.statusCode < 400) {
+              await res.pipe(sf.openWrite());
+              aSegFiles.add(sf);
+            }
+          } finally {
+            sc.close(force: true);
+          }
+        }
+        if (aSegFiles.isNotEmpty && !task.cancelled) {
+          final aMerged = File('$finalPath.hls_audio.ts');
+          final aPaths = aSegFiles.map((f) => f.path).toList();
+          final mergedBytes = NdmFfi.mergeSegmentFiles(aMerged.path, aPaths);
+          try {
+            await aTmp.delete(recursive: true);
+          } catch (_) {}
+          if (mergedBytes > 0) {
+            item.status = DownloadStatus.merging;
+            item.speedLabel = 'Muxing HLS A/V (FFmpeg)…';
+            onUpdate();
+            final dot = finalFile.path.lastIndexOf('.');
+            final base = dot > 0 ? finalFile.path.substring(0, dot) : finalFile.path;
+            final muxedPath = '$base.mp4';
+            final ok = await NdmAndroidBridge.mergeVideoAndAudio(finalFile.path, aMerged.path, muxedPath);
+            try {
+              await aMerged.delete();
+            } catch (_) {}
+            if (ok && await File(muxedPath).exists()) {
+              try {
+                await finalFile.delete();
+              } catch (_) {}
+              outputFile = File(muxedPath);
+              item.name = outputFile.uri.pathSegments.last;
+            }
+          }
+        }
+      }
+    }
+
+    if (item.useFfmpegMp4Conversion && outputFile.path.toLowerCase().endsWith('.ts')) {
       item.status = DownloadStatus.merging;
       item.speedLabel = 'Remuxing MP4 (FFmpeg)…';
       onUpdate();
-      final mp4Path = '${finalFile.path.substring(0, finalFile.path.length - 3)}.mp4';
-      final ok = await NdmAndroidBridge.remuxToMp4(finalFile.path, mp4Path);
+      final mp4Path = '${outputFile.path.substring(0, outputFile.path.length - 3)}.mp4';
+      final ok = await NdmAndroidBridge.remuxToMp4(outputFile.path, mp4Path);
       if (ok && await File(mp4Path).exists()) {
         try {
-          await finalFile.delete();
+          await outputFile.delete();
         } catch (_) {}
         outputFile = File(mp4Path);
         item.name = outputFile.uri.pathSegments.last;
