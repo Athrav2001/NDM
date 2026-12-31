@@ -289,30 +289,26 @@ object YtDlpBridge {
 
                 val protocol = f.optString("protocol", "").lowercase(Locale.US)
                 val isStream = "m3u8" in protocol || directUrl.lowercase(Locale.US).contains(".m3u8")
-                val paired = if (hasVideo && !hasAudio && !isStream) {
+                val height = f.optInt("height", 0)
+
+                // User requirement: yt-dlp ONLY returns MP4 480p–1440p video (with auto-merge audio pairing).
+                if (isStream || !hasVideo) continue
+                if (ext != "mp4" && ext != "m4v") continue
+                if (height < 480 || height > 1440) continue
+
+                val paired = if (!hasAudio) {
                     pickBestAudioForVideo(ext, vcodec, audioPool)
                 } else null
+                if (!hasAudio && paired == null) continue
 
-                val height = f.optInt("height", 0)
                 val fps = f.optInt("fps", 0)
                 val abr = f.optInt("abr", f.optInt("tbr", 0))
-                val quality = when {
-                    hasVideo && height > 0 -> if (fps >= 50) "${height}p$fps" else "${height}p"
-                    !hasVideo && abr > 0 -> "${abr}kbps"
-                    else -> f.optString("format_note", "").ifBlank { f.optString("format_id", "auto") }
-                }
+                val quality = if (fps >= 50) "${height}p$fps" else "${height}p"
                 val tbr = f.optDouble("tbr", 0.0).let { if (it.isNaN()) 0.0 else it }
                 val vSize = pickSizeBytes(f, tbr, duration)
                 val totalSize = if (paired != null && vSize > 0L && paired.sizeBytes > 0L) vSize + paired.sizeBytes else vSize
 
-                val needsMkv = paired != null && !isContainerCompatible(ext, paired.ext, paired.acodec)
-                val displayFmt = when {
-                    isStream -> "HLS"
-                    needsMkv -> "MKV"
-                    ext.isNotBlank() -> ext.uppercase(Locale.US)
-                    !hasVideo -> "M4A"
-                    else -> "MP4"
-                }
+                val displayFmt = "MP4"
                 val group = when {
                     isStream -> "Streams"
                     hasVideo -> "Video"
@@ -535,6 +531,7 @@ object YtDlpBridge {
                         addOption("--fragment-retries", "3")
                         addOption("--socket-timeout", "15")
                         addOption("--http-chunk-size", "10M")
+                        addOption("-f", "bestvideo[ext=mp4][height>=480][height<=1440]+bestaudio[ext=m4a]/best[ext=mp4][height>=480][height<=1440]/best[ext=mp4]/best")
                         if (isYt) {
                             addOption("--extractor-args", "youtube:skip=translated_subs")
                         } else if (!userAgent.isNullOrBlank()) {
