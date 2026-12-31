@@ -3,13 +3,20 @@ import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/active_now_carousel.dart';
 import '../widgets/download_detail_sheet.dart';
+import '../widgets/edit_download_sheet.dart';
 import '../widgets/neo_card.dart';
 import '../widgets/neo_dialogs.dart';
+import 'per_host_settings_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final List<DemoDownload> downloads;
-  final VoidCallback onOpenAdd;
+  final VoidCallback onOpenAddMenu;
   final VoidCallback onOpenBrowser;
+  final VoidCallback onOpenSettings;
+  final VoidCallback onStopAll;
+  final VoidCallback onStartQueues;
+  final VoidCallback onStopQueues;
+  final void Function(String mode) onDeleteBulkMode;
   final void Function(DemoDownload item) onTogglePause;
   final void Function(DemoDownload item) onRemove;
   final void Function(DemoDownload item, String newName) onRename;
@@ -17,8 +24,13 @@ class DownloadsScreen extends StatefulWidget {
   const DownloadsScreen({
     super.key,
     required this.downloads,
-    required this.onOpenAdd,
+    required this.onOpenAddMenu,
     required this.onOpenBrowser,
+    required this.onOpenSettings,
+    required this.onStopAll,
+    required this.onStartQueues,
+    required this.onStopQueues,
+    required this.onDeleteBulkMode,
     required this.onTogglePause,
     required this.onRemove,
     required this.onRename,
@@ -30,8 +42,6 @@ class DownloadsScreen extends StatefulWidget {
 
 class _DownloadsScreenState extends State<DownloadsScreen> {
   DownloadStatus? _statusFilter;
-  SortOrder _sortOrder = SortOrder.dateAdded;
-  bool _ascending = false;
   bool _searchMode = false;
   String _searchQuery = '';
   final Set<int> _selectedIds = {};
@@ -42,7 +52,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       widget.downloads.where((d) => d.isActiveStage).toList();
 
   List<DemoDownload> get _filtered {
-    final list = widget.downloads.where((d) {
+    return widget.downloads.where((d) {
       if (_statusFilter != null && d.status != _statusFilter) return false;
       if (_searchQuery.isNotEmpty &&
           !d.name.toLowerCase().contains(_searchQuery.toLowerCase())) {
@@ -50,26 +60,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
       return true;
     }).toList();
-
-    list.sort((a, b) {
-      int cmp;
-      switch (_sortOrder) {
-        case SortOrder.dateAdded:
-          cmp = a.addedAt.compareTo(b.addedAt);
-          break;
-        case SortOrder.name:
-          cmp = a.name.toLowerCase().compareTo(b.name.toLowerCase());
-          break;
-        case SortOrder.size:
-          cmp = a.sizeBytes.compareTo(b.sizeBytes);
-          break;
-        case SortOrder.status:
-          cmp = a.status.index.compareTo(b.status.index);
-          break;
-      }
-      return _ascending ? cmp : -cmp;
-    });
-    return list;
   }
 
   void _openDetail(DemoDownload item) {
@@ -81,11 +71,25 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         item: item,
         onTogglePause: () => widget.onTogglePause(item),
         onRemove: () => _confirmDelete(item),
-        onRename: () async {
-          final renamed = await showNeoRenameDialog(context, currentName: item.name);
-          if (renamed != null && renamed.isNotEmpty) {
-            widget.onRename(item, renamed);
-          }
+        onRename: () {
+          showModalBottomSheet(
+            context: context,
+            isScrollControlled: true,
+            backgroundColor: Colors.transparent,
+            builder: (_) => EditDownloadSheet(
+              item: item,
+              onSave: ({
+                required String name,
+                required String url,
+                required String folder,
+                required int threads,
+                required int speedLimitKb,
+                required String headers,
+              }) {
+                widget.onRename(item, name);
+              },
+            ),
+          );
         },
       ),
     );
@@ -99,61 +103,88 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
   }
 
-  void _openSortSheet() {
+  void _openMainMenuSheet() {
     showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final p = ctx.neo;
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) => Container(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(NeoRadii.bottomSheetTop),
-              ),
-              border: Border.all(color: p.cardBorder),
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
             ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('Sort Downloads',
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  child: Text(
+                    'Menu',
                     style: TextStyle(
-                        color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    _sortChip('Date Added', SortOrder.dateAdded, setSheetState),
-                    _sortChip('Name', SortOrder.name, setSheetState),
-                    _sortChip('Size', SortOrder.size, setSheetState),
-                    _sortChip('Status', SortOrder.status, setSheetState),
-                  ],
+                        color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
+                  ),
                 ),
-                const SizedBox(height: 14),
-                Row(
-                  children: [
-                    ChoiceChip(
-                      label: const Text('Ascending'),
-                      selected: _ascending,
-                      onSelected: (_) {
-                        setState(() => _ascending = true);
-                        setSheetState(() {});
-                      },
-                    ),
-                    const SizedBox(width: 8),
-                    ChoiceChip(
-                      label: const Text('Descending'),
-                      selected: !_ascending,
-                      onSelected: (_) {
-                        setState(() => _ascending = false);
-                        setSheetState(() {});
-                      },
-                    ),
-                  ],
+                ListTile(
+                  leading: Icon(Icons.stop_circle_outlined, color: p.statusMerging),
+                  title: const Text('Stop All'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    widget.onStopAll();
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.delete_sweep_outlined, color: p.statusError),
+                  title: const Text('Delete'),
+                  subtitle: const Text('Missing, finished, unfinished, or entire list'),
+                  trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _openDeleteSubmenu();
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.play_circle_outline_rounded, color: p.statusCompleted),
+                  title: const Text('Start All Queues'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    widget.onStartQueues();
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.pause_circle_outline_rounded, color: p.textSecondary),
+                  title: const Text('Stop All Queues'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    widget.onStopQueues();
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(Icons.dns_outlined, color: p.accentBright),
+                  title: const Text('Per-Host Settings'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    Navigator.of(context).push(
+                      MaterialPageRoute(builder: (_) => const PerHostSettingsScreen()),
+                    );
+                  },
+                ),
+                ListTile(
+                  leading: Icon(Icons.settings_outlined, color: p.textPrimary),
+                  title: const Text('Settings'),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    widget.onOpenSettings();
+                  },
                 ),
               ],
             ),
@@ -163,13 +194,49 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 
-  Widget _sortChip(String label, SortOrder order, StateSetter setSheetState) {
-    return ChoiceChip(
-      label: Text(label),
-      selected: _sortOrder == order,
-      onSelected: (_) {
-        setState(() => _sortOrder = order);
-        setSheetState(() {});
+  void _openDeleteSubmenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text('Delete Downloads',
+                    style: TextStyle(
+                        color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+              _deleteOption(ctx, p, 'All Missing Files', 'missing'),
+              _deleteOption(ctx, p, 'All Finished', 'finished'),
+              _deleteOption(ctx, p, 'All Unfinished', 'unfinished'),
+              _deleteOption(ctx, p, 'Entire List', 'all'),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _deleteOption(BuildContext ctx, NeoPalette p, String label, String mode) {
+    return ListTile(
+      leading: Icon(Icons.delete_outline_rounded, color: p.statusError),
+      title: Text(label),
+      onTap: () {
+        Navigator.pop(ctx);
+        widget.onDeleteBulkMode(mode);
       },
     );
   }
@@ -207,7 +274,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
               child: _multiSelect
                   ? _buildMultiSelectHeader(p, items)
-                  : (_searchMode ? _buildSearchHeader(p) : _buildNormalHeader(p, activeCount, totalCount)),
+                  : (_searchMode
+                      ? _buildSearchHeader(p)
+                      : _buildNormalHeader(p, activeCount, totalCount)),
             ),
           ),
         ),
@@ -248,7 +317,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           Expanded(
                             child: FilledButton.icon(
                               style: FilledButton.styleFrom(shape: const StadiumBorder()),
-                              onPressed: widget.onOpenAdd,
+                              onPressed: widget.onOpenAddMenu,
                               icon: const Icon(Icons.add_rounded, size: 18),
                               label: const Text('Add Link'),
                             ),
@@ -456,7 +525,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
         _circleIconBtn(p, Icons.search_rounded, () => setState(() => _searchMode = true)),
         const SizedBox(width: 8),
-        _circleIconBtn(p, Icons.sort_rounded, _openSortSheet),
+        _circleIconBtn(p, Icons.more_vert_rounded, _openMainMenuSheet),
       ],
     );
   }

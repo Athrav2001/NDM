@@ -8,6 +8,7 @@ class HostRule {
   int speedLimitKb;
   String userAgent;
   bool ignoreSsl;
+  String headers;
 
   HostRule({
     required this.host,
@@ -15,6 +16,7 @@ class HostRule {
     this.speedLimitKb = 0,
     this.userAgent = 'Default',
     this.ignoreSsl = false,
+    this.headers = '',
   });
 }
 
@@ -35,6 +37,7 @@ class _PerHostSettingsScreenState extends State<PerHostSettingsScreen> {
     final hostCtrl = TextEditingController(text: existing?.host ?? '');
     double threads = (existing?.maxThreads ?? 8).toDouble();
     final speedCtrl = TextEditingController(text: '${existing?.speedLimitKb ?? 0}');
+    final headersCtrl = TextEditingController(text: existing?.headers ?? '');
     String ua = existing?.userAgent ?? 'Default';
     bool ignoreSsl = existing?.ignoreSsl ?? false;
 
@@ -112,6 +115,15 @@ class _PerHostSettingsScreenState extends State<PerHostSettingsScreen> {
                     value: ignoreSsl,
                     onChanged: (v) => setSheetState(() => ignoreSsl = v),
                   ),
+                  TextField(
+                    controller: headersCtrl,
+                    maxLines: 3,
+                    style: TextStyle(color: p.textPrimary, fontSize: 12.5),
+                    decoration: const InputDecoration(
+                      labelText: 'Custom Headers / Cookies',
+                      hintText: 'Referer: https://example.com\nCookie: token=abc',
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   SizedBox(
                     width: double.infinity,
@@ -128,6 +140,7 @@ class _PerHostSettingsScreenState extends State<PerHostSettingsScreen> {
                               existing.speedLimitKb = int.tryParse(speedCtrl.text.trim()) ?? 0;
                               existing.userAgent = ua;
                               existing.ignoreSsl = ignoreSsl;
+                              existing.headers = headersCtrl.text.trim();
                             } else {
                               _rules.add(HostRule(
                                 host: h,
@@ -135,6 +148,7 @@ class _PerHostSettingsScreenState extends State<PerHostSettingsScreen> {
                                 speedLimitKb: int.tryParse(speedCtrl.text.trim()) ?? 0,
                                 userAgent: ua,
                                 ignoreSsl: ignoreSsl,
+                                headers: headersCtrl.text.trim(),
                               ));
                             }
                           });

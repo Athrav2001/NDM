@@ -1,6 +1,7 @@
 import 'dart:ui';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'models/demo_models.dart';
 import 'screens/adblock_screen.dart';
 import 'screens/browser_screen.dart';
@@ -118,55 +119,127 @@ class NdmHomeShell extends StatefulWidget {
 }
 
 class _NdmHomeShellState extends State<NdmHomeShell> {
-  // 0: Home/Downloads, 1: Browser, 2: Queues/Filter, 3: Settings/Menu
   int _tab = 0;
   int _nextId = 100;
   final List<DemoDownload> _downloads = buildInitialDemoDownloads();
   final List<DemoQueue> _queues = buildInitialQueues();
 
-  void _openAddSheet() {
+  void _openAddMenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                child: Text('Add Download',
+                    style: TextStyle(
+                        color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+              ),
+              ListTile(
+                leading: Icon(Icons.content_paste_go_rounded, color: p.accentBright),
+                title: const Text('Download from Clipboard'),
+                subtitle: const Text('Paste copied HTTP/HLS link instantly'),
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  final data = await Clipboard.getData(Clipboard.kTextPlain);
+                  final clip = data?.text?.trim() ?? '';
+                  if (!mounted) return;
+                  _openAddSheet(initialBatch: false, initialUrl: clip);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.link_rounded, color: p.textPrimary),
+                title: const Text('Enter New URL'),
+                subtitle: const Text('Single HTTP, HTTPS, or .m3u8 stream'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openAddSheet(initialBatch: false);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.layers_outlined, color: p.statusAudio),
+                title: const Text('Batch Download'),
+                subtitle: const Text('Expand patterns like ep_[01-10].mp4'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openAddSheet(
+                    initialBatch: true,
+                    initialUrl: 'https://example.com/ep_[01-05].mp4',
+                  );
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openAddSheet({bool initialBatch = false, String initialUrl = ''}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AddDownloadSheet(
         queueNames: _queues.map((q) => q.name).toList(),
+        initialBatch: initialBatch,
+        initialUrl: initialUrl,
         onAdd: ({
           required String url,
           required String name,
           required String queueName,
           required int threads,
           required bool isBatch,
+          List<String>? batchUrls,
         }) {
-          final derived = name.isNotEmpty
-              ? name
-              : (url.split('/').last.split('?').first.isNotEmpty
-                  ? url.split('/').last.split('?').first
-                  : 'download_$_nextId.bin');
+          final urls = (isBatch && batchUrls != null && batchUrls.isNotEmpty)
+              ? batchUrls
+              : [url];
           setState(() {
-            _downloads.insert(
-              0,
-              DemoDownload(
-                id: _nextId++,
-                name: isBatch ? 'Batch: $derived' : derived,
-                url: url,
-                kind: url.toLowerCase().contains('.m3u8') ? 'HLS' : 'HTTP',
-                status: DownloadStatus.downloading,
-                category: guessCategory(derived),
-                queueName: queueName,
-                progress: 0.08,
-                sizeBytes: 54525952,
-                downloadedLabel: '4.2 MB',
-                totalLabel: '52.0 MB',
-                speedLabel: '8.1 MB/s',
-                etaLabel: '6s',
-                threads: threads,
-                parts: List.generate(
-                  threads.clamp(1, 8),
-                  (i) => DemoPart(index: i + 1, progress: 0.08, active: true),
+            for (final u in urls) {
+              final derived = (!isBatch && name.isNotEmpty)
+                  ? name
+                  : (u.split('/').last.split('?').first.isNotEmpty
+                      ? u.split('/').last.split('?').first
+                      : 'download_$_nextId.bin');
+              _downloads.insert(
+                0,
+                DemoDownload(
+                  id: _nextId++,
+                  name: derived,
+                  url: u,
+                  kind: u.toLowerCase().contains('.m3u8') ? 'HLS' : 'HTTP',
+                  status: DownloadStatus.downloading,
+                  category: guessCategory(derived),
+                  queueName: queueName,
+                  progress: 0.08,
+                  sizeBytes: 54525952,
+                  downloadedLabel: '4.2 MB',
+                  totalLabel: '52.0 MB',
+                  speedLabel: '8.1 MB/s',
+                  etaLabel: '6s',
+                  threads: threads,
+                  parts: List.generate(
+                    threads.clamp(1, 8),
+                    (i) => DemoPart(index: i + 1, progress: 0.08, active: true),
+                  ),
                 ),
-              ),
-            );
+              );
+            }
             _tab = 0;
           });
         },
@@ -204,6 +277,25 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     );
   }
 
+  void _handleBulkDelete(String mode) {
+    setState(() {
+      switch (mode) {
+        case 'missing':
+          _downloads.removeWhere((d) => d.status == DownloadStatus.failed);
+          break;
+        case 'finished':
+          _downloads.removeWhere((d) => d.status == DownloadStatus.completed);
+          break;
+        case 'unfinished':
+          _downloads.removeWhere((d) => d.status != DownloadStatus.completed);
+          break;
+        case 'all':
+          _downloads.clear();
+          break;
+      }
+    });
+  }
+
   void _openAdBlock() {
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const AdBlockScreen()));
   }
@@ -215,8 +307,35 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     final body = switch (_tab) {
       0 => DownloadsScreen(
           downloads: _downloads,
-          onOpenAdd: _openAddSheet,
+          onOpenAddMenu: _openAddMenu,
           onOpenBrowser: () => setState(() => _tab = 1),
+          onOpenSettings: () => setState(() => _tab = 3),
+          onStopAll: () {
+            setState(() {
+              for (final d in _downloads) {
+                if (d.status == DownloadStatus.downloading ||
+                    d.status == DownloadStatus.audio ||
+                    d.status == DownloadStatus.merging) {
+                  d.status = DownloadStatus.paused;
+                }
+              }
+            });
+          },
+          onStartQueues: () {
+            setState(() {
+              for (final q in _queues) {
+                q.running = true;
+              }
+            });
+          },
+          onStopQueues: () {
+            setState(() {
+              for (final q in _queues) {
+                q.running = false;
+              }
+            });
+          },
+          onDeleteBulkMode: _handleBulkDelete,
           onTogglePause: (item) {
             setState(() {
               if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
@@ -308,7 +427,6 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
             ),
           ],
           body,
-          // Hide main pill nav while Browser is open so Browser's own Story Studio bottom chrome owns the screen cleanly.
           if (_tab != 1)
             Positioned(
               left: 16,
@@ -319,7 +437,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                 child: _FloatingPillNav(
                   selectedIndex: _tab,
                   onSelect: (i) => setState(() => _tab = i),
-                  onAdd: _openAddSheet,
+                  onAdd: _openAddMenu,
                 ),
               ),
             ),
