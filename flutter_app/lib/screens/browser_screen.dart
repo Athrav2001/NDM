@@ -4,7 +4,6 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 import '../engine/ndm_android_bridge.dart';
 import '../engine/ndm_ffi.dart';
 import '../engine/ndm_storage.dart';
@@ -43,7 +42,8 @@ class _BrowserScreenState extends State<BrowserScreen> {
   late String _userAgent;
   bool _isLoading = false;
   double _loadProgress = 0.0;
-  late final WebViewController _webCtrl;
+  MethodChannel? _nativeWebCh;
+  String? _pendingNativeUrl;
   final List<DemoGrabbedMedia> _grabbedMedia = [];
   final Set<String> _expandedHlsUrls = {};
 
@@ -52,15 +52,6 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   late final List<DemoBookmark> _bookmarks;
   late final List<DemoHistoryEntry> _history;
-
-  static const Map<String, String> _uaStrings = {
-    'Android':
-        'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-    'iPhone':
-        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
-    'Desktop':
-        'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-  };
 
   static const List<({String name, String url, IconData icon})> _quickAccess = [
     (name: 'YouTube', url: 'https://youtube.com', icon: Icons.play_circle_outline_rounded),
@@ -75,6 +66,106 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   DemoBrowserTab get _activeTab => _tabs[_activeTabIndex.clamp(0, _tabs.length - 1)];
 
+  void _nativeLoadUrl(String url) {
+    final ch = _nativeWebCh;
+    if (ch == null) {
+      _pendingNativeUrl = url;
+      return;
+    }
+    ch.invokeMethod('loadUrl', {'url': url});
+  }
+
+  void _nativeReload() {
+    _nativeWebCh?.invokeMethod('reload');
+  }
+
+  void _nativeSetDesktopMode(bool desktop) {
+    _nativeWebCh?.invokeMethod('setDesktopMode', {'enabled': desktop});
+  }
+
+  void _onNativeViewCreated(int viewId) {
+    final ch = MethodChannel('ndm/native_webview_$viewId');
+    _nativeWebCh = ch;
+    ch.setMethodCallHandler((call) async {
+      if (!mounted) return;
+      final args = (call.arguments as Map?)?.cast<String, dynamic>() ?? const {};
+      switch (call.method) {
+        case 'onProgress':
+          final p = (args['progress'] as num?)?.toInt() ?? 0;
+          setState(() {
+            _loadProgress = p / 100.0;
+            _isLoading = p < 100;
+          });
+          break;
+        case 'onTitle':
+          final t = args['title'] as String? ?? '';
+          if (t.isNotEmpty) {
+            setState(() => _activeTab.title = t);
+            NdmStorage.saveTabs(_tabs);
+          }
+          break;
+        case 'onPageStarted':
+          final u = args['url'] as String? ?? '';
+          setState(() {
+            _isLoading = true;
+            _activeTab.url = u;
+            _urlCtrl.text = u;
+          });
+          NdmStorage.saveTabs(_tabs);
+          _publishLiveLinks();
+          break;
+        case 'onPageFinished':
+          final u = args['url'] as String? ?? '';
+          setState(() {
+            _isLoading = false;
+            _activeTab.url = u;
+            _urlCtrl.text = u;
+          });
+          NdmStorage.saveTabs(_tabs);
+          _publishLiveLinks();
+          break;
+        case 'onMediaSniffed':
+          final u = args['url'] as String? ?? '';
+          final hdrs = args['headers'] as String? ?? '';
+          _recordSniffedUrl(u, headersRaw: hdrs);
+          break;
+        case 'onDownloadStart':
+          final u = args['url'] as String? ?? '';
+          if (u.isEmpty) break;
+          final fname = args['filename'] as String? ?? 'download.bin';
+          final hdrs = args['headers'] as String? ?? '';
+          final len = (args['contentLength'] as num?)?.toInt() ?? 0;
+          final info = NdmFfi.classifyMediaUrl(u);
+          widget.onDownloadGrabbed(DemoGrabbedMedia(
+            title: fname,
+            group: info?.group ?? 'Files',
+            format: info?.format ?? 'FILE',
+            quality: 'Direct',
+            codec: args['mimeType'] as String? ?? 'HTTP',
+            sizeBytes: len > 0 ? len : 0,
+            sizeLabel: len > 0 ? '${(len / (1024 * 1024)).toStringAsFixed(1)} MB' : '—',
+            source: 'DOWNLOAD',
+            url: u,
+            hasVideo: info?.hasVideo ?? false,
+            hasAudio: info?.hasAudio ?? false,
+            autoMerge: info?.autoMerge ?? false,
+            headersRaw: hdrs,
+          ));
+          break;
+      }
+    });
+
+    ch.invokeMethod('setAdBlock', {'enabled': _adBlockEnabled});
+    if (_userAgent == 'Desktop') {
+      _nativeSetDesktopMode(true);
+    }
+    final target = _pendingNativeUrl ?? _activeTab.url;
+    _pendingNativeUrl = null;
+    if (target.isNotEmpty) {
+      ch.invokeMethod('loadUrl', {'url': target});
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -86,74 +177,12 @@ class _BrowserScreenState extends State<BrowserScreen> {
     _urlCtrl.text = _activeTab.url;
     reloadAdBlockEngineFromDisk();
 
-    _webCtrl = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setUserAgent(_uaStrings[_userAgent] ?? _uaStrings['Android'])
-      ..addJavaScriptChannel(
-        'NdmSniffer',
-        onMessageReceived: (JavaScriptMessage msg) {
-          _recordSniffedUrl(msg.message);
-        },
-      )
-      ..setNavigationDelegate(
-        NavigationDelegate(
-          onProgress: (int progress) {
-            if (!mounted) return;
-            setState(() {
-              _loadProgress = progress / 100.0;
-              _isLoading = progress < 100;
-            });
-          },
-          onPageStarted: (String url) {
-            if (!mounted) return;
-            setState(() {
-              _isLoading = true;
-              _activeTab.url = url;
-              _urlCtrl.text = url;
-            });
-            NdmStorage.saveTabs(_tabs);
-            _publishLiveLinks();
-          },
-          onPageFinished: (String url) async {
-            if (!mounted) return;
-            final title = await _webCtrl.getTitle();
-            if (!mounted) return;
-            setState(() {
-              _isLoading = false;
-              _activeTab.url = url;
-              if (title != null && title.isNotEmpty) {
-                _activeTab.title = title;
-              }
-              _urlCtrl.text = url;
-            });
-            NdmStorage.saveTabs(_tabs);
-            _publishLiveLinks();
-            await _sniffPageMedia();
-          },
-          onNavigationRequest: (NavigationRequest request) {
-            final url = request.url;
-            if (_adBlockEnabled &&
-                NdmFfi.shouldBlockUrlEx(
-                  requestUrl: url,
-                  pageUrl: _activeTab.url,
-                  isMainFrame: request.isMainFrame,
-                )) {
-              return NavigationDecision.prevent;
-            }
-            if (NdmFfi.classifyMediaUrl(url) != null) {
-              _recordSniffedUrl(url);
-            }
-            return NavigationDecision.navigate;
-          },
-        ),
-      );
-
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (widget.openUrlRequest != null && widget.openUrlRequest!.isNotEmpty) {
         _navigateTo(widget.openUrlRequest!);
         widget.onOpenUrlHandled?.call();
       } else if (_activeTab.url.isNotEmpty) {
-        _webCtrl.loadRequest(Uri.parse(_activeTab.url));
+        _nativeLoadUrl(_activeTab.url);
       }
       _publishLiveLinks();
     });
@@ -184,7 +213,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     widget.onLiveLinksChanged?.call(links);
   }
 
-  Future<void> _recordSniffedUrl(String rawUrl) async {
+  Future<void> _recordSniffedUrl(String rawUrl, {String headersRaw = ''}) async {
     final url = rawUrl.trim();
     if (url.isEmpty || !url.startsWith('http')) return;
     if (_grabbedMedia.any((m) => m.url == url)) return;
@@ -211,6 +240,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           hasVideo: info.hasVideo,
           hasAudio: info.hasAudio,
           autoMerge: info.autoMerge,
+          headersRaw: headersRaw,
         ),
       );
     });
@@ -288,31 +318,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   Future<void> _sniffPageMedia() async {
-    const js = r'''
-      (function() {
-        var re = /\.(mp4|mkv|webm|mov|avi|flv|m4v|m3u8|mpd|mp3|m4a|aac|flac|wav|ogg|opus|zip|rar|7z|tar|gz|apk|xapk|pdf|epub|iso)(\?|$|#)/i;
-        var seen = {};
-        function send(u) {
-          if (u && /^https?:\/\//i.test(u) && re.test(u) && !seen[u]) {
-            seen[u] = true;
-            if (window.NdmSniffer) window.NdmSniffer.postMessage(u);
-          }
-        }
-        document.querySelectorAll('video, audio, source').forEach(function(el) {
-          send(el.currentSrc || el.src);
-        });
-        document.querySelectorAll('a[href]').forEach(function(a) {
-          send(a.href);
-        });
-        if (window.performance && performance.getEntriesByType) {
-          performance.getEntriesByType('resource').forEach(function(r) {
-            send(r.name);
-          });
-        }
-      })();
-    ''';
+    if (_activeTab.url.isEmpty) return;
     try {
-      await _webCtrl.runJavaScript(js);
+      _nativeReload();
     } catch (_) {}
   }
 
@@ -346,7 +354,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
     NdmStorage.saveTabs(_tabs);
     NdmStorage.saveHistory(_history);
-    _webCtrl.loadRequest(Uri.parse(target));
+    _nativeLoadUrl(target);
     _publishLiveLinks();
   }
 
@@ -355,7 +363,9 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (pageUrl.isEmpty || !pageUrl.startsWith('http')) {
       throw Exception('Open a valid webpage first.');
     }
-    final ua = _uaStrings[_userAgent] ?? _uaStrings['Android'];
+    final ua = _userAgent == 'Desktop'
+        ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
+        : null;
     final items = await NdmAndroidBridge.extractWithYtDlp(pageUrl, userAgent: ua);
     int added = 0;
     if (mounted) {
@@ -525,7 +535,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             _urlCtrl.text = t.url;
                           });
                           if (t.url.isNotEmpty) {
-                            _webCtrl.loadRequest(Uri.parse(t.url));
+                            _nativeLoadUrl(t.url);
                           }
                           _publishLiveLinks();
                           Navigator.pop(ctx);
@@ -823,7 +833,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     _urlCtrl.text = url;
                   });
                   NdmStorage.saveTabs(_tabs);
-                  _webCtrl.loadRequest(Uri.parse(url));
+                  _nativeLoadUrl(url);
                 },
               ),
               ListTile(
@@ -1093,8 +1103,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   onTap: () {
                     setState(() => _userAgent = preset.name);
                     NdmStorage.setUserAgentPreset(preset.name);
-                    _webCtrl.setUserAgent(_uaStrings[preset.name] ?? _uaStrings['Android']);
-                    if (_activeTab.url.isNotEmpty) _webCtrl.reload();
+                    _nativeSetDesktopMode(preset.name == 'Desktop');
                     Navigator.pop(ctx);
                   },
                 );
@@ -1165,6 +1174,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 onChanged: (v) {
                   setState(() => _adBlockEnabled = v);
                   NdmStorage.setBrowserAdBlock(v);
+                  _nativeWebCh?.invokeMethod('setAdBlock', {'enabled': v});
                   Navigator.pop(ctx);
                 },
               ),
@@ -1380,7 +1390,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
   Widget _buildWebPreview(NeoPalette p) {
     return Stack(
       children: [
-        WebViewWidget(controller: _webCtrl),
+        AndroidView(
+          viewType: 'ndm/native_webview',
+          creationParams: <String, dynamic>{
+            'initialUrl': _activeTab.url,
+            'adBlock': _adBlockEnabled,
+          },
+          creationParamsCodec: const StandardMessageCodec(),
+          onPlatformViewCreated: _onNativeViewCreated,
+        ),
         if (_isLoading)
           Align(
             alignment: Alignment.topCenter,
@@ -1441,7 +1459,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                         if (_activeTab.url.isEmpty) {
                           _navigateTo(_urlCtrl.text);
                         } else {
-                          _webCtrl.reload();
+                          _nativeReload();
                         }
                       },
                       icon: Icon(Icons.refresh_rounded, color: p.textSecondary, size: 19),
