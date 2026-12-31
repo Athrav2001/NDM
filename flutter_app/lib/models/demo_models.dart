@@ -18,13 +18,6 @@ enum MediaCategory {
   general,
 }
 
-enum SortOrder {
-  dateAdded,
-  name,
-  size,
-  status,
-}
-
 class DemoPart {
   final int index;
   final double progress;
