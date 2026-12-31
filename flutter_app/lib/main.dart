@@ -5,6 +5,7 @@ import 'models/demo_models.dart';
 import 'screens/adblock_screen.dart';
 import 'screens/browser_screen.dart';
 import 'screens/downloads_screen.dart';
+import 'screens/onboarding_screen.dart';
 import 'screens/queues_screen.dart';
 import 'screens/settings_screen.dart';
 import 'theme/neo_themes.dart';
@@ -22,6 +23,7 @@ class NdmApp extends StatefulWidget {
 }
 
 class _NdmAppState extends State<NdmApp> with WidgetsBindingObserver {
+  bool _showOnboarding = false;
   bool _autoSystemTheme = true;
   NeoThemePreset _manualPreset = NeoThemePreset.violetGlass;
   NeoThemePreset _preferredDarkPreset = NeoThemePreset.violetGlass;
@@ -63,14 +65,30 @@ class _NdmAppState extends State<NdmApp> with WidgetsBindingObserver {
       title: 'NDM',
       debugShowCheckedModeBanner: false,
       theme: NeoThemes.buildTheme(activePreset),
-      home: NdmHomeShell(
-        autoSystemTheme: _autoSystemTheme,
-        manualPreset: _manualPreset,
-        preferredDarkPreset: _preferredDarkPreset,
-        onAutoChanged: (v) => setState(() => _autoSystemTheme = v),
-        onManualPresetChanged: (p) => setState(() => _manualPreset = p),
-        onPreferredDarkChanged: (p) => setState(() => _preferredDarkPreset = p),
-      ),
+      home: _showOnboarding
+          ? OnboardingScreen(
+              selectedPreset: activePreset,
+              onPresetChanged: (preset) {
+                setState(() {
+                  _manualPreset = preset;
+                  if (preset != NeoThemePreset.daylightLight) {
+                    _preferredDarkPreset = preset;
+                  } else {
+                    _autoSystemTheme = false;
+                  }
+                });
+              },
+              onFinished: () => setState(() => _showOnboarding = false),
+            )
+          : NdmHomeShell(
+              autoSystemTheme: _autoSystemTheme,
+              manualPreset: _manualPreset,
+              preferredDarkPreset: _preferredDarkPreset,
+              onAutoChanged: (v) => setState(() => _autoSystemTheme = v),
+              onManualPresetChanged: (p) => setState(() => _manualPreset = p),
+              onPreferredDarkChanged: (p) => setState(() => _preferredDarkPreset = p),
+              onOpenOnboarding: () => setState(() => _showOnboarding = true),
+            ),
     );
   }
 }
@@ -82,6 +100,7 @@ class NdmHomeShell extends StatefulWidget {
   final ValueChanged<bool> onAutoChanged;
   final ValueChanged<NeoThemePreset> onManualPresetChanged;
   final ValueChanged<NeoThemePreset> onPreferredDarkChanged;
+  final VoidCallback onOpenOnboarding;
 
   const NdmHomeShell({
     super.key,
@@ -91,6 +110,7 @@ class NdmHomeShell extends StatefulWidget {
     required this.onAutoChanged,
     required this.onManualPresetChanged,
     required this.onPreferredDarkChanged,
+    required this.onOpenOnboarding,
   });
 
   @override
@@ -98,6 +118,7 @@ class NdmHomeShell extends StatefulWidget {
 }
 
 class _NdmHomeShellState extends State<NdmHomeShell> {
+  // 0: Home/Downloads, 1: Browser, 2: Queues/Filter, 3: Settings/Menu
   int _tab = 0;
   int _nextId = 100;
   final List<DemoDownload> _downloads = buildInitialDemoDownloads();
@@ -134,6 +155,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                 category: guessCategory(derived),
                 queueName: queueName,
                 progress: 0.08,
+                sizeBytes: 54525952,
                 downloadedLabel: '4.2 MB',
                 totalLabel: '52.0 MB',
                 speedLabel: '8.1 MB/s',
@@ -145,8 +167,39 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                 ),
               ),
             );
+            _tab = 0;
           });
         },
+      ),
+    );
+  }
+
+  void _addGrabbedMedia(DemoGrabbedMedia media) {
+    _downloads.insert(
+      0,
+      DemoDownload(
+        id: _nextId++,
+        name: '${media.title}.${media.format.toLowerCase() == "mp3" ? "mp3" : (media.format.toLowerCase() == "zip" ? "zip" : "mp4")}',
+        url: media.url,
+        kind: media.format == 'HLS' ? 'HLS' : 'HTTP',
+        status: media.group == 'Audio' ? DownloadStatus.audio : DownloadStatus.downloading,
+        category: media.group == 'Audio'
+            ? MediaCategory.music
+            : (media.group == 'Files' ? MediaCategory.archives : MediaCategory.videos),
+        queueName: 'Videos',
+        progress: 0.06,
+        sizeBytes: media.sizeBytes,
+        downloadedLabel: '2.1 MB',
+        totalLabel: media.sizeLabel,
+        speedLabel: '9.4 MB/s',
+        etaLabel: '—',
+        threads: 6,
+        parts: const [
+          DemoPart(index: 1, progress: 0.12, active: true),
+          DemoPart(index: 2, progress: 0.06, active: true),
+          DemoPart(index: 3, progress: 0.04, active: true),
+          DemoPart(index: 4, progress: 0.0, active: false),
+        ],
       ),
     );
   }
@@ -163,45 +216,33 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       0 => DownloadsScreen(
           downloads: _downloads,
           onOpenAdd: _openAddSheet,
+          onOpenBrowser: () => setState(() => _tab = 1),
           onTogglePause: (item) {
             setState(() {
-              if (item.status == DownloadStatus.downloading) {
-                item.status = DownloadStatus.paused;
-              } else if (item.status != DownloadStatus.completed) {
+              if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
                 item.status = DownloadStatus.downloading;
+              } else if (item.status != DownloadStatus.completed) {
+                item.status = DownloadStatus.paused;
               }
             });
           },
           onRemove: (item) => setState(() => _downloads.remove(item)),
+          onRename: (item, newName) => setState(() => item.name = newName),
         ),
       1 => BrowserScreen(
           onOpenAdBlock: _openAdBlock,
+          onReturnHome: () => setState(() => _tab = 0),
           onDownloadGrabbed: (media) {
             setState(() {
-              _downloads.insert(
-                0,
-                DemoDownload(
-                  id: _nextId++,
-                  name: '${media.title}.${media.format.toLowerCase() == "mp3" ? "mp3" : "mp4"}',
-                  url: media.url,
-                  kind: media.format == 'HLS' ? 'HLS' : 'HTTP',
-                  status: DownloadStatus.downloading,
-                  category: media.format == 'MP3' ? MediaCategory.music : MediaCategory.videos,
-                  queueName: 'Videos',
-                  progress: 0.05,
-                  downloadedLabel: '2.1 MB',
-                  totalLabel: media.sizeLabel,
-                  speedLabel: '9.4 MB/s',
-                  etaLabel: '—',
-                  threads: 6,
-                  parts: const [
-                    DemoPart(index: 1, progress: 0.12, active: true),
-                    DemoPart(index: 2, progress: 0.06, active: true),
-                    DemoPart(index: 3, progress: 0.04, active: true),
-                    DemoPart(index: 4, progress: 0.0, active: false),
-                  ],
-                ),
-              );
+              _addGrabbedMedia(media);
+              _tab = 0;
+            });
+          },
+          onDownloadBulk: (list) {
+            setState(() {
+              for (final m in list) {
+                _addGrabbedMedia(m);
+              }
               _tab = 0;
             });
           },
@@ -222,6 +263,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           onManualPresetChanged: widget.onManualPresetChanged,
           onPreferredDarkChanged: widget.onPreferredDarkChanged,
           onOpenAdBlock: _openAdBlock,
+          onOpenOnboarding: widget.onOpenOnboarding,
         ),
     };
 
@@ -240,7 +282,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      const Color(0xFF7C3AED).withValues(alpha: 0.42),
+                      const Color(0xFF8B5CF6).withValues(alpha: 0.34),
                       Colors.transparent,
                     ],
                   ),
@@ -248,16 +290,16 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
               ),
             ),
             Positioned(
-              bottom: 90,
+              bottom: 100,
               right: -80,
               child: Container(
-                width: 280,
-                height: 280,
+                width: 260,
+                height: 260,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   gradient: RadialGradient(
                     colors: [
-                      p.accentSecondary.withValues(alpha: 0.25),
+                      const Color(0xFF6D28D9).withValues(alpha: 0.24),
                       Colors.transparent,
                     ],
                   ),
@@ -266,20 +308,21 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
             ),
           ],
           body,
-          // Story Studio Floating Pill Bottom Navigation Bar
-          Positioned(
-            left: 18,
-            right: 18,
-            bottom: 16,
-            child: SafeArea(
-              top: false,
-              child: _FloatingPillNav(
-                selectedIndex: _tab,
-                onSelect: (i) => setState(() => _tab = i),
-                onQuickAdd: _openAddSheet,
+          // Hide main pill nav while Browser is open so Browser's own Story Studio bottom chrome owns the screen cleanly.
+          if (_tab != 1)
+            Positioned(
+              left: 16,
+              right: 16,
+              bottom: 14,
+              child: SafeArea(
+                top: false,
+                child: _FloatingPillNav(
+                  selectedIndex: _tab,
+                  onSelect: (i) => setState(() => _tab = i),
+                  onAdd: _openAddSheet,
+                ),
               ),
             ),
-          ),
         ],
       ),
     );
@@ -289,97 +332,94 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
 class _FloatingPillNav extends StatelessWidget {
   final int selectedIndex;
   final ValueChanged<int> onSelect;
-  final VoidCallback onQuickAdd;
+  final VoidCallback onAdd;
 
   const _FloatingPillNav({
     required this.selectedIndex,
     required this.onSelect,
-    required this.onQuickAdd,
+    required this.onAdd,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
-    final radius = BorderRadius.circular(NeoRadii.navBar);
-
-    Widget bar = Container(
-      height: 64,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: BoxDecoration(
-        color: p.surface.withValues(alpha: p.isLight ? 0.94 : 0.90),
-        borderRadius: radius,
-        border: Border.all(
-          color: p.isGlass ? p.accent.withValues(alpha: 0.35) : p.cardBorder,
-          width: 1,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: p.isLight ? 0.08 : 0.45),
-            blurRadius: 24,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceAround,
-        children: [
-          _navItem(p, 0, Icons.download_rounded, Icons.download_outlined, 'Home'),
-          _navItem(p, 1, Icons.public_rounded, Icons.public_outlined, 'Browser'),
-          GestureDetector(
-            onTap: onQuickAdd,
-            child: Container(
-              width: 44,
-              height: 44,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: p.accent,
-              ),
-              child: Icon(
-                Icons.add_rounded,
-                color: p.isLight
-                    ? Colors.white
-                    : (p.preset == NeoThemePreset.minimalMono ? Colors.black : Colors.black),
-                size: 24,
-              ),
-            ),
-          ),
-          _navItem(p, 2, Icons.queue_play_next_rounded, Icons.queue_play_next_outlined, 'Queues'),
-          _navItem(p, 3, Icons.settings_rounded, Icons.settings_outlined, 'Settings'),
-        ],
-      ),
-    );
+    final radius = BorderRadius.circular(NeoRadii.pill);
 
     return ClipRRect(
       borderRadius: radius,
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: bar,
+        child: Container(
+          height: 62,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: p.surface.withValues(alpha: p.isLight ? 0.94 : 0.90),
+            borderRadius: radius,
+            border: Border.all(color: p.cardBorder, width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: p.isLight ? 0.08 : 0.45),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              _slot(p, 0, Icons.download_rounded, 'Home'),
+              _slot(p, 1, Icons.public_rounded, 'Browser'),
+              _slot(p, 2, Icons.tune_rounded, 'Queue'),
+              InkWell(
+                borderRadius: radius,
+                onTap: onAdd,
+                child: Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    shape: BoxShape.circle,
+                  ),
+                  child: Icon(Icons.add_rounded, color: p.onPrimary, size: 24),
+                ),
+              ),
+              _slot(p, 3, Icons.menu_rounded, 'Menu'),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  Widget _navItem(
-    NeoPalette p,
-    int index,
-    IconData activeIcon,
-    IconData icon,
-    String label,
-  ) {
+  Widget _slot(NeoPalette p, int index, IconData icon, String label) {
     final selected = selectedIndex == index;
     return InkWell(
-      borderRadius: BorderRadius.circular(999),
+      borderRadius: BorderRadius.circular(NeoRadii.pill),
       onTap: () => onSelect(index),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        padding: EdgeInsets.symmetric(horizontal: selected ? 14 : 10, vertical: 8),
         decoration: BoxDecoration(
           color: selected ? p.accentSoft : Colors.transparent,
-          borderRadius: BorderRadius.circular(999),
+          borderRadius: BorderRadius.circular(NeoRadii.pill),
         ),
-        child: Icon(
-          selected ? activeIcon : icon,
-          color: selected ? p.accent : p.textSecondary,
-          size: 22,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: selected ? p.accentBright : p.textSecondary, size: 22),
+            if (selected) ...[
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ],
         ),
       ),
     );

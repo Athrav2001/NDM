@@ -10,6 +10,7 @@ class SettingsScreen extends StatefulWidget {
   final ValueChanged<NeoThemePreset> onManualPresetChanged;
   final ValueChanged<NeoThemePreset> onPreferredDarkChanged;
   final VoidCallback onOpenAdBlock;
+  final VoidCallback? onOpenOnboarding;
 
   const SettingsScreen({
     super.key,
@@ -20,6 +21,7 @@ class SettingsScreen extends StatefulWidget {
     required this.onManualPresetChanged,
     required this.onPreferredDarkChanged,
     required this.onOpenAdBlock,
+    this.onOpenOnboarding,
   });
 
   @override
@@ -162,6 +164,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
                 onTap: widget.onOpenAdBlock,
               ),
+              if (widget.onOpenOnboarding != null) ...[
+                const Divider(),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.auto_awesome_outlined, color: p.accentBright),
+                  title: Text('Preview Onboarding & Permissions',
+                      style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
+                  trailing: Icon(Icons.chevron_right_rounded, color: p.textSecondary),
+                  onTap: widget.onOpenOnboarding,
+                ),
+              ],
             ],
           ),
         ),

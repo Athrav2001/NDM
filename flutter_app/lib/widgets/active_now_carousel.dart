@@ -4,15 +4,16 @@ import 'package:flutter/material.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 
-/// Exact Story Studio horizontal "Active Now" carousel with 48px circular progress rings.
 class ActiveNowCarousel extends StatelessWidget {
   final List<DemoDownload> activeItems;
   final ValueChanged<DemoDownload> onItemTap;
+  final ValueChanged<DemoDownload> onTogglePause;
 
   const ActiveNowCarousel({
     super.key,
     required this.activeItems,
     required this.onItemTap,
+    required this.onTogglePause,
   });
 
   @override
@@ -39,18 +40,18 @@ class ActiveNowCarousel extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '21.2 MB/s',
+                  '18.0 MB/s',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w800,
-                    color: p.accent,
+                    color: p.accentBright,
                   ),
                 ),
               ],
             ),
           ),
           SizedBox(
-            height: 136,
+            height: 152,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -59,6 +60,7 @@ class ActiveNowCarousel extends StatelessWidget {
               itemBuilder: (context, index) => _ActiveNowCard(
                 item: activeItems[index],
                 onTap: () => onItemTap(activeItems[index]),
+                onTogglePause: () => onTogglePause(activeItems[index]),
               ),
             ),
           ),
@@ -67,7 +69,7 @@ class ActiveNowCarousel extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
           child: Text(
-            'MEDIA LIBRARY',
+            'LIBRARY',
             style: TextStyle(
               fontSize: 11,
               fontWeight: FontWeight.w800,
@@ -81,22 +83,39 @@ class ActiveNowCarousel extends StatelessWidget {
   }
 }
 
+Color stageColorFor(NeoPalette p, DownloadStatus status) {
+  switch (status) {
+    case DownloadStatus.downloading:
+      return p.statusDownloading;
+    case DownloadStatus.audio:
+      return p.statusAudio;
+    case DownloadStatus.merging:
+      return p.statusMerging;
+    case DownloadStatus.paused:
+    case DownloadStatus.queued:
+      return p.statusPaused;
+    case DownloadStatus.completed:
+      return p.statusCompleted;
+    case DownloadStatus.failed:
+      return p.statusError;
+  }
+}
+
 class _ActiveNowCard extends StatelessWidget {
   final DemoDownload item;
   final VoidCallback onTap;
+  final VoidCallback onTogglePause;
 
-  const _ActiveNowCard({required this.item, required this.onTap});
+  const _ActiveNowCard({
+    required this.item,
+    required this.onTap,
+    required this.onTogglePause,
+  });
 
   @override
   Widget build(BuildContext context) {
     final p = context.neo;
-    final isHls = item.kind == 'HLS';
-    final accentColor = item.status == DownloadStatus.paused
-        ? p.textSecondary
-        : (isHls ? p.accentSecondary : p.accent);
-    final badgeText = item.status == DownloadStatus.paused
-        ? 'PAU'
-        : (isHls ? 'HLS' : 'DL');
+    final accentColor = stageColorFor(p, item.status);
     final percent = (item.progress * 100).round().clamp(0, 100);
     final radius = BorderRadius.circular(NeoRadii.carouselCard);
 
@@ -107,7 +126,7 @@ class _ActiveNowCard extends StatelessWidget {
         borderRadius: radius,
         onTap: onTap,
         child: Container(
-          width: 148,
+          width: 174,
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: radius,
@@ -119,7 +138,7 @@ class _ActiveNowCard extends StatelessWidget {
               begin: Alignment.topLeft,
               end: Alignment.bottomRight,
               colors: [
-                accentColor.withValues(alpha: p.isLight ? 0.12 : 0.18),
+                accentColor.withValues(alpha: p.isLight ? 0.12 : 0.16),
                 p.surface,
               ],
             ),
@@ -152,37 +171,55 @@ class _ActiveNowCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                    decoration: BoxDecoration(
-                      color: accentColor.withValues(alpha: 0.16),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      badgeText,
-                      style: TextStyle(
-                        color: accentColor,
-                        fontSize: 9,
-                        fontWeight: FontWeight.w800,
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                        decoration: BoxDecoration(
+                          color: accentColor.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(NeoRadii.badge),
+                        ),
+                        child: Text(
+                          item.stageBadge,
+                          style: TextStyle(
+                            color: accentColor,
+                            fontSize: 9.5,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
                       ),
-                    ),
+                      IconButton(
+                        constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                        padding: EdgeInsets.zero,
+                        onPressed: onTogglePause,
+                        icon: Icon(
+                          item.status == DownloadStatus.paused
+                              ? Icons.play_arrow_rounded
+                              : Icons.pause_rounded,
+                          color: p.textPrimary,
+                          size: 19,
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
               const Spacer(),
               Text(
                 item.name,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 12.5,
                   fontWeight: FontWeight.w700,
+                  height: 1.2,
                 ),
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 3),
               Text(
-                item.speedLabel,
+                '${item.speedLabel} • ${item.etaLabel}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(

@@ -1,19 +1,21 @@
 import 'package:flutter/material.dart';
 
 enum NeoThemePreset {
-  minimalMono,
   violetGlass,
+  minimalMono,
   daylightLight,
 }
 
 class NeoRadii {
-  static const double chip = 999;
-  static const double badge = 10;
-  static const double control = 14;
+  static const double defaultRounded = 24;
   static const double card = 26;
   static const double carouselCard = 28;
-  static const double navBar = 999;
-  static const double sheet = 32;
+  static const double dialog = 28;
+  static const double bottomSheetTop = 32;
+  static const double iconTile = 16;
+  static const double badge = 10;
+  static const double control = 14;
+  static const double pill = 999;
 }
 
 class NeoPalette extends ThemeExtension<NeoPalette> {
@@ -28,13 +30,17 @@ class NeoPalette extends ThemeExtension<NeoPalette> {
   final Color cardBorder;
   final Color borderActive;
   final Color accent;
-  final Color accentSecondary;
+  final Color accentBright;
+  final Color onPrimary;
   final Color accentSoft;
   final Color textPrimary;
   final Color textSecondary;
-  final Color success;
-  final Color warning;
-  final Color danger;
+  final Color statusDownloading;
+  final Color statusAudio;
+  final Color statusMerging;
+  final Color statusPaused;
+  final Color statusCompleted;
+  final Color statusError;
 
   const NeoPalette({
     required this.preset,
@@ -48,14 +54,24 @@ class NeoPalette extends ThemeExtension<NeoPalette> {
     required this.cardBorder,
     required this.borderActive,
     required this.accent,
-    required this.accentSecondary,
+    required this.accentBright,
+    required this.onPrimary,
     required this.accentSoft,
     required this.textPrimary,
     required this.textSecondary,
-    required this.success,
-    required this.warning,
-    required this.danger,
+    required this.statusDownloading,
+    required this.statusAudio,
+    required this.statusMerging,
+    required this.statusPaused,
+    required this.statusCompleted,
+    required this.statusError,
   });
+
+  // Backwards-compatible aliases
+  Color get accentSecondary => statusAudio;
+  Color get success => statusCompleted;
+  Color get warning => statusMerging;
+  Color get danger => statusError;
 
   @override
   NeoPalette copyWith({
@@ -70,13 +86,17 @@ class NeoPalette extends ThemeExtension<NeoPalette> {
     Color? cardBorder,
     Color? borderActive,
     Color? accent,
-    Color? accentSecondary,
+    Color? accentBright,
+    Color? onPrimary,
     Color? accentSoft,
     Color? textPrimary,
     Color? textSecondary,
-    Color? success,
-    Color? warning,
-    Color? danger,
+    Color? statusDownloading,
+    Color? statusAudio,
+    Color? statusMerging,
+    Color? statusPaused,
+    Color? statusCompleted,
+    Color? statusError,
   }) {
     return NeoPalette(
       preset: preset ?? this.preset,
@@ -90,13 +110,17 @@ class NeoPalette extends ThemeExtension<NeoPalette> {
       cardBorder: cardBorder ?? this.cardBorder,
       borderActive: borderActive ?? this.borderActive,
       accent: accent ?? this.accent,
-      accentSecondary: accentSecondary ?? this.accentSecondary,
+      accentBright: accentBright ?? this.accentBright,
+      onPrimary: onPrimary ?? this.onPrimary,
       accentSoft: accentSoft ?? this.accentSoft,
       textPrimary: textPrimary ?? this.textPrimary,
       textSecondary: textSecondary ?? this.textSecondary,
-      success: success ?? this.success,
-      warning: warning ?? this.warning,
-      danger: danger ?? this.danger,
+      statusDownloading: statusDownloading ?? this.statusDownloading,
+      statusAudio: statusAudio ?? this.statusAudio,
+      statusMerging: statusMerging ?? this.statusMerging,
+      statusPaused: statusPaused ?? this.statusPaused,
+      statusCompleted: statusCompleted ?? this.statusCompleted,
+      statusError: statusError ?? this.statusError,
     );
   }
 
@@ -115,19 +139,49 @@ class NeoPalette extends ThemeExtension<NeoPalette> {
       cardBorder: Color.lerp(cardBorder, other.cardBorder, t)!,
       borderActive: Color.lerp(borderActive, other.borderActive, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
-      accentSecondary: Color.lerp(accentSecondary, other.accentSecondary, t)!,
+      accentBright: Color.lerp(accentBright, other.accentBright, t)!,
+      onPrimary: Color.lerp(onPrimary, other.onPrimary, t)!,
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
       textSecondary: Color.lerp(textSecondary, other.textSecondary, t)!,
-      success: Color.lerp(success, other.success, t)!,
-      warning: Color.lerp(warning, other.warning, t)!,
-      danger: Color.lerp(danger, other.danger, t)!,
+      statusDownloading: Color.lerp(statusDownloading, other.statusDownloading, t)!,
+      statusAudio: Color.lerp(statusAudio, other.statusAudio, t)!,
+      statusMerging: Color.lerp(statusMerging, other.statusMerging, t)!,
+      statusPaused: Color.lerp(statusPaused, other.statusPaused, t)!,
+      statusCompleted: Color.lerp(statusCompleted, other.statusCompleted, t)!,
+      statusError: Color.lerp(statusError, other.statusError, t)!,
     );
   }
 }
 
 class NeoThemes {
-  // Exact OG MinimalMonoPalette tokens (AMOLED black Swiss monochrome, zero glow)
+  // 1) Violet Glass (Dark AMOLED) — DEFAULT
+  static const NeoPalette violetGlassPalette = NeoPalette(
+    preset: NeoThemePreset.violetGlass,
+    displayName: 'Violet Glass',
+    subtitle: 'AMOLED black & frosted violet',
+    isGlass: true,
+    isLight: false,
+    scaffoldBg: Color(0xFF000000),
+    surface: Color(0xFF111116),
+    surfaceAlt: Color(0xFF181822),
+    cardBorder: Color(0x388B5CF6),
+    borderActive: Color(0xFFA78BFA),
+    accent: Color(0xFF8B5CF6),
+    accentBright: Color(0xFFA78BFA),
+    onPrimary: Color(0xFFFFFFFF),
+    accentSoft: Color(0x2B8B5CF6),
+    textPrimary: Color(0xFFFFFFFF),
+    textSecondary: Color(0xFF9CA3AF),
+    statusDownloading: Color(0xFFA78BFA),
+    statusAudio: Color(0xFF38BDF8),
+    statusMerging: Color(0xFFF59E0B),
+    statusPaused: Color(0xFF9CA3AF),
+    statusCompleted: Color(0xFF22C55E),
+    statusError: Color(0xFFEF4444),
+  );
+
+  // 2) Minimal Mono (Dark AMOLED)
   static const NeoPalette minimalMonoPalette = NeoPalette(
     preset: NeoThemePreset.minimalMono,
     displayName: 'Minimal Mono',
@@ -135,70 +189,56 @@ class NeoThemes {
     isGlass: false,
     isLight: false,
     scaffoldBg: Color(0xFF000000),
-    surface: Color(0xFF0A0A0C),
-    surfaceAlt: Color(0xFF141417),
-    cardBorder: Color(0xFF26262B),
-    borderActive: Color(0xFF3F3F46),
+    surface: Color(0xFF121212),
+    surfaceAlt: Color(0xFF1A1A1A),
+    cardBorder: Color(0x24FFFFFF),
+    borderActive: Color(0xFFFFFFFF),
     accent: Color(0xFFFFFFFF),
-    accentSecondary: Color(0xFFA1A1AA),
+    accentBright: Color(0xFFFFFFFF),
+    onPrimary: Color(0xFF000000),
     accentSoft: Color(0x22FFFFFF),
     textPrimary: Color(0xFFFFFFFF),
-    textSecondary: Color(0xFF8E8E98),
-    success: Color(0xFF4ADE80),
-    warning: Color(0xFFFBBF24),
-    danger: Color(0xFFF87171),
+    textSecondary: Color(0xFFA1A1AA),
+    statusDownloading: Color(0xFFFFFFFF),
+    statusAudio: Color(0xFFD4D4D8),
+    statusMerging: Color(0xFFA1A1AA),
+    statusPaused: Color(0xFF71717A),
+    statusCompleted: Color(0xFF22C55E),
+    statusError: Color(0xFFEF4444),
   );
 
-  // Exact OG VioletGlassPalette tokens (AMOLED black + soft violet + pink accent)
-  static const NeoPalette violetGlassPalette = NeoPalette(
-    preset: NeoThemePreset.violetGlass,
-    displayName: 'Violet Glass',
-    subtitle: 'Translucent violet & pink',
-    isGlass: true,
-    isLight: false,
-    scaffoldBg: Color(0xFF000000),
-    surface: Color(0xEB120E1C),
-    surfaceAlt: Color(0xFF1B152A),
-    cardBorder: Color(0xFF2E2347),
-    borderActive: Color(0xFFA78BFA),
-    accent: Color(0xFFA78BFA),
-    accentSecondary: Color(0xFFF472B6),
-    accentSoft: Color(0x2AA78BFA),
-    textPrimary: Color(0xFFF7F4FF),
-    textSecondary: Color(0xFFA79BC2),
-    success: Color(0xFF34D399),
-    warning: Color(0xFFFBBF24),
-    danger: Color(0xFFFB7185),
-  );
-
-  // Exact OG LightPalette tokens (crisp white cards + sky blue + violet accent)
+  // 3) Daylight Light
   static const NeoPalette daylightLightPalette = NeoPalette(
     preset: NeoThemePreset.daylightLight,
     displayName: 'Daylight Light',
-    subtitle: 'Crisp sky blue & white',
+    subtitle: 'Crisp light & deep violet',
     isGlass: false,
     isLight: true,
-    scaffoldBg: Color(0xFFF5F7FB),
+    scaffoldBg: Color(0xFFF5F6FA),
     surface: Color(0xFFFFFFFF),
-    surfaceAlt: Color(0xFFEEF2F8),
-    cardBorder: Color(0xFFE2E8F0),
-    borderActive: Color(0xFF0284C7),
-    accent: Color(0xFF0284C7),
-    accentSecondary: Color(0xFF7C3AED),
-    accentSoft: Color(0x1E0284C7),
+    surfaceAlt: Color(0xFFEEF0F6),
+    cardBorder: Color(0x1A0F172A),
+    borderActive: Color(0xFF6D28D9),
+    accent: Color(0xFF6D28D9),
+    accentBright: Color(0xFF6D28D9),
+    onPrimary: Color(0xFFFFFFFF),
+    accentSoft: Color(0x1A6D28D9),
     textPrimary: Color(0xFF0F172A),
     textSecondary: Color(0xFF64748B),
-    success: Color(0xFF16A34A),
-    warning: Color(0xFFD97706),
-    danger: Color(0xFFDC2626),
+    statusDownloading: Color(0xFF6D28D9),
+    statusAudio: Color(0xFF0284C7),
+    statusMerging: Color(0xFFD97706),
+    statusPaused: Color(0xFF64748B),
+    statusCompleted: Color(0xFF16A34A),
+    statusError: Color(0xFFDC2626),
   );
 
   static NeoPalette paletteFor(NeoThemePreset preset) {
     switch (preset) {
-      case NeoThemePreset.minimalMono:
-        return minimalMonoPalette;
       case NeoThemePreset.violetGlass:
         return violetGlassPalette;
+      case NeoThemePreset.minimalMono:
+        return minimalMonoPalette;
       case NeoThemePreset.daylightLight:
         return daylightLightPalette;
     }
@@ -215,12 +255,10 @@ class NeoThemes {
       colorScheme: ColorScheme(
         brightness: brightness,
         primary: p.accent,
-        onPrimary: p.isLight
-            ? Colors.white
-            : (preset == NeoThemePreset.minimalMono ? Colors.black : const Color(0xFF000000)),
-        secondary: p.accentSecondary,
-        onSecondary: Colors.white,
-        error: p.danger,
+        onPrimary: p.onPrimary,
+        secondary: p.accentBright,
+        onSecondary: p.onPrimary,
+        error: p.statusError,
         onError: Colors.white,
         surface: p.surface,
         onSurface: p.textPrimary,
@@ -236,6 +274,13 @@ class NeoThemes {
           fontSize: 22,
           fontWeight: FontWeight.w800,
           letterSpacing: -0.5,
+        ),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: p.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(NeoRadii.dialog),
+          side: BorderSide(color: p.cardBorder, width: 1),
         ),
       ),
       dividerColor: p.cardBorder,

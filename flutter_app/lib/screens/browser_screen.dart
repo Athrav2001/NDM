@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
@@ -5,12 +8,16 @@ import '../widgets/neo_card.dart';
 
 class BrowserScreen extends StatefulWidget {
   final void Function(DemoGrabbedMedia media) onDownloadGrabbed;
+  final void Function(List<DemoGrabbedMedia> mediaList) onDownloadBulk;
   final VoidCallback onOpenAdBlock;
+  final VoidCallback onReturnHome;
 
   const BrowserScreen({
     super.key,
     required this.onDownloadGrabbed,
+    required this.onDownloadBulk,
     required this.onOpenAdBlock,
+    required this.onReturnHome,
   });
 
   @override
@@ -18,19 +25,33 @@ class BrowserScreen extends StatefulWidget {
 }
 
 class _BrowserScreenState extends State<BrowserScreen> {
-  final _urlCtrl = TextEditingController(text: 'https://example.com');
+  final _urlCtrl = TextEditingController();
   bool _adBlockEnabled = true;
-  bool _desktopMode = false;
-  int _tabsCount = 2;
+  String _userAgent = 'Default';
+  bool _isLoading = false;
+  double _loadProgress = 0.0;
 
-  final List<({String name, String url, IconData icon})> _bookmarks = const [
-    (name: 'YouTube', url: 'https://youtube.com', icon: Icons.play_circle_outline),
-    (name: 'GitHub', url: 'https://github.com', icon: Icons.code_rounded),
-    (name: 'Reddit', url: 'https://reddit.com', icon: Icons.forum_outlined),
-    (name: 'Archive', url: 'https://archive.org', icon: Icons.inventory_2_outlined),
-    (name: 'Vimeo', url: 'https://vimeo.com', icon: Icons.videocam_outlined),
-    (name: 'SoundCloud', url: 'https://soundcloud.com', icon: Icons.graphic_eq_rounded),
+  final List<DemoBrowserTab> _tabs = [
+    DemoBrowserTab(id: 1, title: 'NDM Browser Home', url: ''),
+    DemoBrowserTab(id: 2, title: 'Big Buck Bunny 4K', url: 'https://archive.org/details/BigBuckBunny'),
   ];
+  int _activeTabIndex = 0;
+
+  final List<DemoBookmark> _bookmarks = buildInitialBookmarks();
+  final List<DemoHistoryEntry> _history = buildInitialHistory().toList();
+
+  static const List<({String name, String url, IconData icon})> _quickAccess = [
+    (name: 'YouTube', url: 'https://youtube.com', icon: Icons.play_circle_outline_rounded),
+    (name: 'Instagram', url: 'https://instagram.com', icon: Icons.camera_alt_outlined),
+    (name: 'X', url: 'https://x.com', icon: Icons.alternate_email_rounded),
+    (name: 'Reddit', url: 'https://reddit.com', icon: Icons.forum_outlined),
+    (name: 'GitHub', url: 'https://github.com', icon: Icons.code_rounded),
+    (name: 'Wikipedia', url: 'https://wikipedia.org', icon: Icons.menu_book_outlined),
+    (name: 'Facebook', url: 'https://facebook.com', icon: Icons.groups_outlined),
+    (name: 'Twitch', url: 'https://twitch.tv', icon: Icons.live_tv_outlined),
+  ];
+
+  DemoBrowserTab get _activeTab => _tabs[_activeTabIndex.clamp(0, _tabs.length - 1)];
 
   @override
   void dispose() {
@@ -38,99 +59,623 @@ class _BrowserScreenState extends State<BrowserScreen> {
     super.dispose();
   }
 
+  void _navigateTo(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return;
+    final target = trimmed.contains('://')
+        ? trimmed
+        : (trimmed.contains('.') && !trimmed.contains(' ')
+            ? 'https://$trimmed'
+            : 'https://www.google.com/search?q=${Uri.encodeComponent(trimmed)}');
+
+    setState(() {
+      _activeTab.url = target;
+      _activeTab.title = Uri.tryParse(target)?.host ?? trimmed;
+      _urlCtrl.text = target;
+      _isLoading = true;
+      _loadProgress = 0.25;
+      _history.insert(
+        0,
+        DemoHistoryEntry(title: _activeTab.title, url: target, timeLabel: 'Just now'),
+      );
+    });
+
+    Timer(const Duration(milliseconds: 350), () {
+      if (!mounted) return;
+      setState(() => _loadProgress = 0.8);
+    });
+    Timer(const Duration(milliseconds: 700), () {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _loadProgress = 1.0;
+      });
+    });
+  }
+
   void _openGrabberSheet() {
-    final p = context.neo;
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-        child: NeoCard(
-          borderRadius: 24,
-          padding: const EdgeInsets.all(20),
+      builder: (_) => _GrabberSheet(
+        onDownloadOne: widget.onDownloadGrabbed,
+        onDownloadBulk: widget.onDownloadBulk,
+      ),
+    );
+  }
+
+  void _openTabsSheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) => Container(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(NeoRadii.bottomSheetTop),
+              ),
+              border: Border.all(color: p.cardBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Tabs (${_tabs.length})',
+                        style: TextStyle(
+                            color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () {
+                        setState(() {
+                          _tabs.add(DemoBrowserTab(
+                            id: DateTime.now().millisecondsSinceEpoch,
+                            title: 'NDM Browser Home',
+                            url: '',
+                          ));
+                          _activeTabIndex = _tabs.length - 1;
+                          _urlCtrl.clear();
+                        });
+                        Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 18),
+                      label: const Text('New Tab'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                ...List.generate(_tabs.length, (i) {
+                  final t = _tabs[i];
+                  final selected = i == _activeTabIndex;
+                  return NeoCard(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    borderColor: selected ? p.borderActive : null,
+                    onTap: () {
+                      setState(() {
+                        _activeTabIndex = i;
+                        _urlCtrl.text = t.url;
+                      });
+                      Navigator.pop(ctx);
+                    },
+                    child: Row(
+                      children: [
+                        Icon(Icons.public_rounded,
+                            color: selected ? p.accentBright : p.textSecondary, size: 20),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            t.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                                color: p.textPrimary, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        if (_tabs.length > 1)
+                          IconButton(
+                            constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                            onPressed: () {
+                              setState(() {
+                                _tabs.removeAt(i);
+                                if (_activeTabIndex >= _tabs.length) {
+                                  _activeTabIndex = _tabs.length - 1;
+                                }
+                                _urlCtrl.text = _activeTab.url;
+                              });
+                              setSheetState(() {});
+                            },
+                            icon: Icon(Icons.close_rounded, color: p.textSecondary, size: 18),
+                          ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openEditBookmarkSheet({DemoBookmark? existing}) {
+    final titleCtrl = TextEditingController(text: existing?.title ?? _activeTab.title);
+    final urlCtrl = TextEditingController(text: existing?.url ?? _activeTab.url);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        final bottom = MediaQuery.of(ctx).viewInsets.bottom;
+        return Container(
+          padding: EdgeInsets.fromLTRB(20, 18, 20, 20 + bottom),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Text(existing == null ? 'Add Bookmark' : 'Edit Bookmark',
+                  style: TextStyle(
+                      color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: titleCtrl,
+                style: TextStyle(color: p.textPrimary),
+                decoration: const InputDecoration(labelText: 'Title'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: urlCtrl,
+                style: TextStyle(color: p.textPrimary),
+                decoration: const InputDecoration(labelText: 'URL'),
+              ),
+              const SizedBox(height: 16),
               Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Row(
-                    children: [
-                      Icon(Icons.video_collection_outlined, color: p.accent),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Media Grabber',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                    ],
+                  Expanded(
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
                   ),
-                  NeoBadge(label: '${kDemoGrabbedMedia.length} FOUND', color: p.success),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                      onPressed: () {
+                        final t = titleCtrl.text.trim();
+                        final u = urlCtrl.text.trim();
+                        if (t.isNotEmpty && u.isNotEmpty) {
+                          setState(() {
+                            if (existing != null) {
+                              existing.title = t;
+                              existing.url = u;
+                            } else {
+                              _bookmarks.insert(0, DemoBookmark(title: t, url: u));
+                            }
+                          });
+                        }
+                        Navigator.pop(ctx);
+                      },
+                      child: const Text('Save'),
+                    ),
+                  ),
                 ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openHistorySheet() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) => Container(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+            decoration: BoxDecoration(
+              color: p.surface,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(NeoRadii.bottomSheetTop),
+              ),
+              border: Border.all(color: p.cardBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('History',
+                        style: TextStyle(
+                            color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _history.clear());
+                        setSheetState(() {});
+                      },
+                      child: const Text('Clear All'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_history.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text('No history yet', style: TextStyle(color: p.textSecondary)),
+                  )
+                else
+                  ..._history.take(8).map((h) => ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.history_rounded, color: p.textSecondary),
+                        title: Text(h.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
+                        subtitle: Text('${h.url} • ${h.timeLabel}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _navigateTo(h.url);
+                        },
+                      )),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  void _openUserAgentSheet() {
+    const presets = ['Default', 'Mobile Chrome', 'Desktop Linux', 'Custom'];
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('User Agent',
+                  style: TextStyle(
+                      color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: presets.map((preset) {
+                  return ChoiceChip(
+                    label: Text(preset),
+                    selected: _userAgent == preset,
+                    onSelected: (_) {
+                      setState(() => _userAgent = preset);
+                      Navigator.pop(ctx);
+                    },
+                  );
+                }).toList(),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  void _openBrowserMenu() {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final p = ctx.neo;
+        return Container(
+          padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: const BorderRadius.vertical(
+              top: Radius.circular(NeoRadii.bottomSheetTop),
+            ),
+            border: Border.all(color: p.cardBorder),
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ListTile(
+                leading: Icon(Icons.bookmark_add_outlined, color: p.accentBright),
+                title: const Text('Bookmark this page'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openEditBookmarkSheet();
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.history_rounded, color: p.textPrimary),
+                title: const Text('History'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openHistorySheet();
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.devices_rounded, color: p.textPrimary),
+                title: Text('User Agent ($_userAgent)'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  _openUserAgentSheet();
+                },
+              ),
+              SwitchListTile(
+                secondary: Icon(Icons.shield_outlined,
+                    color: _adBlockEnabled ? p.statusCompleted : p.textSecondary),
+                title: const Text('AdBlock'),
+                value: _adBlockEnabled,
+                onChanged: (v) {
+                  setState(() => _adBlockEnabled = v);
+                  Navigator.pop(ctx);
+                },
+              ),
+              ListTile(
+                leading: Icon(Icons.tune_rounded, color: p.textSecondary),
+                title: const Text('Manage AdBlock Lists'),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  widget.onOpenAdBlock();
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.neo;
+    final onHome = _activeTab.url.isEmpty;
+
+    return SafeArea(
+      child: Column(
+        children: [
+          if (_isLoading)
+            LinearProgressIndicator(
+              value: _loadProgress,
+              minHeight: 2,
+              backgroundColor: Colors.transparent,
+              color: p.accent,
+            ),
+          Expanded(
+            child: onHome ? _buildCustomBrowserHome(p) : _buildWebPreview(p),
+          ),
+          _buildBottomChrome(p),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCustomBrowserHome(NeoPalette p) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(20, 26, 20, 16),
+      children: [
+        Center(
+          child: Container(
+            width: 68,
+            height: 68,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color(0xFF6D28D9), Color(0xFFF97316)],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF6D28D9).withValues(alpha: 0.35),
+                  blurRadius: 24,
+                  offset: const Offset(0, 8),
+                ),
+              ],
+            ),
+            child: const Icon(Icons.public_rounded, color: Colors.white, size: 34),
+          ),
+        ),
+        const SizedBox(height: 12),
+        Center(
+          child: Text(
+            'NDM Browser',
+            style: TextStyle(
+              color: p.textPrimary,
+              fontSize: 22,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.4,
+            ),
+          ),
+        ),
+        const SizedBox(height: 20),
+        TextField(
+          controller: _urlCtrl,
+          onSubmitted: _navigateTo,
+          textInputAction: TextInputAction.search,
+          style: TextStyle(color: p.textPrimary),
+          decoration: InputDecoration(
+            hintText: 'Search Google or enter URL',
+            prefixIcon: Icon(Icons.search_rounded, color: p.textSecondary),
+            suffixIcon: IconButton(
+              icon: Icon(Icons.arrow_forward_rounded, color: p.accentBright),
+              onPressed: () => _navigateTo(_urlCtrl.text),
+            ),
+            filled: true,
+            fillColor: p.surface,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(NeoRadii.pill),
+              borderSide: BorderSide(color: p.cardBorder),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(NeoRadii.pill),
+              borderSide: BorderSide(color: p.cardBorder),
+            ),
+          ),
+        ),
+        const SizedBox(height: 22),
+        Text('QUICK ACCESS',
+            style: TextStyle(
+                color: p.textSecondary,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.7)),
+        const SizedBox(height: 10),
+        GridView.builder(
+          itemCount: _quickAccess.length,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 4,
+            mainAxisSpacing: 10,
+            crossAxisSpacing: 10,
+            childAspectRatio: 0.92,
+          ),
+          itemBuilder: (ctx, i) {
+            final q = _quickAccess[i];
+            return NeoCard(
+              borderRadius: 20,
+              padding: const EdgeInsets.all(8),
+              onTap: () => _navigateTo(q.url),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(q.icon, color: p.accentBright, size: 22),
+                  const SizedBox(height: 6),
+                  Text(
+                    q.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        color: p.textPrimary, fontSize: 10.5, fontWeight: FontWeight.w600),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 20),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text('BOOKMARKS',
+                style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.7)),
+            TextButton.icon(
+              onPressed: () => _openEditBookmarkSheet(),
+              icon: const Icon(Icons.add_rounded, size: 16),
+              label: const Text('Add'),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        ..._bookmarks.map((bm) => NeoCard(
+              margin: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              borderRadius: 20,
+              onTap: () => _navigateTo(bm.url),
+              child: Row(
+                children: [
+                  Icon(Icons.bookmark_rounded, color: p.accentBright, size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(bm.title,
+                            style: TextStyle(
+                                color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5)),
+                        Text(bm.url,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                    onPressed: () => _openEditBookmarkSheet(existing: bm),
+                    icon: Icon(Icons.edit_outlined, color: p.textSecondary, size: 18),
+                  ),
+                ],
+              ),
+            )),
+      ],
+    );
+  }
+
+  Widget _buildWebPreview(NeoPalette p) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: NeoCard(
+          borderRadius: NeoRadii.card,
+          padding: const EdgeInsets.all(22),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.language_rounded, color: p.accentBright, size: 42),
+              const SizedBox(height: 12),
+              Text(
+                _activeTab.title,
+                style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 6),
               Text(
-                'HLS qualities parsed • Ads & static assets filtered',
+                _activeTab.url,
+                textAlign: TextAlign.center,
                 style: TextStyle(color: p.textSecondary, fontSize: 12),
               ),
+              const SizedBox(height: 16),
+              NeoBadge(
+                label: 'UI PREVIEW · ${kDemoGrabbedMedia.length} MEDIA DETECTED',
+                color: p.statusCompleted,
+              ),
               const SizedBox(height: 14),
-              ...kDemoGrabbedMedia.map((m) => NeoCard(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    padding: const EdgeInsets.all(12),
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: p.accentSoft,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            m.format,
-                            style: TextStyle(
-                              color: p.accent,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                m.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 13.5,
-                                ),
-                              ),
-                              Text(
-                                '${m.quality} • ${m.sizeLabel}',
-                                style: TextStyle(color: p.textSecondary, fontSize: 11.5),
-                              ),
-                            ],
-                          ),
-                        ),
-                        FilledButton.tonal(
-                          onPressed: () {
-                            widget.onDownloadGrabbed(m);
-                            Navigator.pop(context);
-                          },
-                          child: const Text('Get'),
-                        ),
-                      ],
-                    ),
-                  )),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                onPressed: _openGrabberSheet,
+                icon: const Icon(Icons.video_collection_rounded),
+                label: const Text('Open Grabber Sheet'),
+              ),
             ],
           ),
         ),
@@ -138,169 +683,445 @@ class _BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final p = context.neo;
-    return Stack(
-      children: [
-        SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-                child: NeoCard(
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  borderRadius: 16,
-                  child: Row(
-                    children: [
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        onPressed: widget.onOpenAdBlock,
-                        icon: Icon(
-                          _adBlockEnabled ? Icons.shield_rounded : Icons.shield_outlined,
-                          color: _adBlockEnabled ? p.success : p.textSecondary,
-                          size: 20,
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _urlCtrl,
-                          style: TextStyle(color: p.textPrimary, fontSize: 13.5),
-                          decoration: const InputDecoration(
-                            border: InputBorder.none,
-                            isDense: true,
-                            hintText: 'Search or enter URL...',
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => setState(() => _desktopMode = !_desktopMode),
-                        icon: Icon(
-                          _desktopMode ? Icons.desktop_windows_rounded : Icons.phone_android_rounded,
-                          color: _desktopMode ? p.accent : p.textSecondary,
-                          size: 19,
-                        ),
-                      ),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: () => setState(() => _tabsCount = _tabsCount >= 9 ? 1 : _tabsCount + 1),
-                        child: Container(
-                          width: 24,
-                          height: 24,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(6),
-                            border: Border.all(color: p.textSecondary, width: 1.5),
-                          ),
-                          child: Text(
-                            '$_tabsCount',
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w800,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
+  Widget _buildBottomChrome(NeoPalette p) {
+    final radius = BorderRadius.circular(NeoRadii.pill);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          // 48dp Pill Address Bar
+          ClipRRect(
+            borderRadius: radius,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Container(
+                height: 48,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: p.surface.withValues(alpha: 0.92),
+                  borderRadius: radius,
+                  border: Border.all(color: p.cardBorder),
                 ),
-              ),
-              Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 100),
+                child: Row(
                   children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Bookmarks',
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => setState(() => _adBlockEnabled = !_adBlockEnabled),
-                          icon: Icon(
-                            Icons.block_rounded,
-                            size: 15,
-                            color: _adBlockEnabled ? p.success : p.textSecondary,
-                          ),
-                          label: Text(_adBlockEnabled ? 'AdBlock ON' : 'AdBlock OFF'),
-                        ),
-                      ],
+                    Icon(
+                      _adBlockEnabled ? Icons.shield_rounded : Icons.public_rounded,
+                      color: _adBlockEnabled ? p.statusCompleted : p.textSecondary,
+                      size: 19,
                     ),
-                    const SizedBox(height: 8),
-                    GridView.builder(
-                      itemCount: _bookmarks.length,
-                      shrinkWrap: true,
-                      physics: const NeverScrollableScrollPhysics(),
-                      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        mainAxisSpacing: 10,
-                        crossAxisSpacing: 10,
-                        childAspectRatio: 1.15,
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        controller: _urlCtrl,
+                        onSubmitted: _navigateTo,
+                        style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+                        decoration: const InputDecoration(
+                          border: InputBorder.none,
+                          isDense: true,
+                          hintText: 'Search or enter URL',
+                        ),
                       ),
-                      itemBuilder: (context, index) {
-                        final bm = _bookmarks[index];
-                        return NeoCard(
-                          padding: const EdgeInsets.all(10),
-                          onTap: () => setState(() => _urlCtrl.text = bm.url),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(bm.icon, color: p.accent, size: 24),
-                              const SizedBox(height: 8),
-                              Text(
-                                bm.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                      onPressed: () {
+                        if (_activeTab.url.isEmpty) {
+                          _navigateTo(_urlCtrl.text);
+                        } else {
+                          _navigateTo(_activeTab.url);
+                        }
                       },
-                    ),
-                    const SizedBox(height: 20),
-                    NeoCard(
-                      child: Row(
-                        children: [
-                          Icon(Icons.tips_and_updates_outlined, color: p.accent),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Text(
-                              'UI Preview Mode: WebView, cookie flushing, and live C++20 AdBlock interception plug in next.',
-                              style: TextStyle(color: p.textSecondary, fontSize: 12.5),
-                            ),
-                          ),
-                        ],
-                      ),
+                      icon: Icon(Icons.refresh_rounded, color: p.textSecondary, size: 19),
                     ),
                   ],
                 ),
               ),
+            ),
+          ),
+          const SizedBox(height: 8),
+          // Frosted Pill Toolbar: Home, Tabs, Grabber, Back, Menu
+          ClipRRect(
+            borderRadius: radius,
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+              child: Container(
+                height: 54,
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                decoration: BoxDecoration(
+                  color: p.surface.withValues(alpha: 0.92),
+                  borderRadius: radius,
+                  border: Border.all(color: p.cardBorder),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceAround,
+                  children: [
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      tooltip: 'Home',
+                      onPressed: () {
+                        if (_activeTab.url.isEmpty) {
+                          widget.onReturnHome();
+                        } else {
+                          setState(() {
+                            _activeTab.url = '';
+                            _activeTab.title = 'NDM Browser Home';
+                            _urlCtrl.clear();
+                          });
+                        }
+                      },
+                      icon: Icon(Icons.home_outlined, color: p.textPrimary),
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      tooltip: 'Tabs',
+                      onPressed: _openTabsSheet,
+                      icon: Container(
+                        width: 24,
+                        height: 24,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: p.textPrimary, width: 1.5),
+                        ),
+                        child: Text(
+                          '${_tabs.length}',
+                          style: TextStyle(
+                              color: p.textPrimary, fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      tooltip: 'Grabber',
+                      onPressed: _openGrabberSheet,
+                      icon: Badge(
+                        label: Text('${kDemoGrabbedMedia.length}'),
+                        backgroundColor: p.accent,
+                        child: Icon(Icons.video_collection_outlined, color: p.accentBright),
+                      ),
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      tooltip: 'Back',
+                      onPressed: () {
+                        if (_activeTab.url.isNotEmpty) {
+                          setState(() {
+                            _activeTab.url = '';
+                            _activeTab.title = 'NDM Browser Home';
+                            _urlCtrl.clear();
+                          });
+                        } else {
+                          widget.onReturnHome();
+                        }
+                      },
+                      icon: Icon(Icons.arrow_back_rounded, color: p.textPrimary),
+                    ),
+                    IconButton(
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      tooltip: 'Menu',
+                      onPressed: _openBrowserMenu,
+                      icon: Icon(Icons.more_horiz_rounded, color: p.textPrimary),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GrabberSheet extends StatefulWidget {
+  final void Function(DemoGrabbedMedia media) onDownloadOne;
+  final void Function(List<DemoGrabbedMedia> list) onDownloadBulk;
+
+  const _GrabberSheet({
+    required this.onDownloadOne,
+    required this.onDownloadBulk,
+  });
+
+  @override
+  State<_GrabberSheet> createState() => _GrabberSheetState();
+}
+
+class _GrabberSheetState extends State<_GrabberSheet> {
+  String _filter = 'All';
+  String _sort = 'Best Quality';
+  String _ytState = 'idle'; // idle / starting / extracting / done
+  bool _bulkMode = false;
+  final Set<String> _selectedUrls = {};
+
+  List<DemoGrabbedMedia> get _items {
+    final list = kDemoGrabbedMedia.where((m) {
+      if (_filter == 'All') return true;
+      return m.group == _filter;
+    }).toList();
+    list.sort((a, b) {
+      switch (_sort) {
+        case 'Largest Size':
+          return b.sizeBytes.compareTo(a.sizeBytes);
+        case 'Name A-Z':
+          return a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        case 'yt-dlp First':
+          return (b.source == 'yt-dlp' ? 1 : 0).compareTo(a.source == 'yt-dlp' ? 1 : 0);
+        default:
+          return b.sizeBytes.compareTo(a.sizeBytes);
+      }
+    });
+    return list;
+  }
+
+  void _triggerYtDlp() {
+    setState(() => _ytState = 'starting');
+    Timer(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      setState(() => _ytState = 'extracting');
+    });
+    Timer(const Duration(milliseconds: 1400), () {
+      if (!mounted) return;
+      setState(() => _ytState = 'done');
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = context.neo;
+    final items = _items;
+
+    return Container(
+      margin: const EdgeInsets.only(top: 90),
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: const BorderRadius.vertical(
+          top: Radius.circular(NeoRadii.bottomSheetTop),
+        ),
+        border: Border.all(color: p.cardBorder),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Text('Grabber',
+                  style: TextStyle(
+                      color: p.textPrimary, fontSize: 19, fontWeight: FontWeight.w800)),
+              const SizedBox(width: 8),
+              NeoBadge(label: '${items.length} FOUND', color: p.statusCompleted),
+              const Spacer(),
+              IconButton(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: _triggerYtDlp,
+                icon: Icon(Icons.refresh_rounded, color: p.textSecondary),
+              ),
+              IconButton(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                onPressed: () => Navigator.pop(context),
+                icon: Icon(Icons.close_rounded, color: p.textSecondary),
+              ),
             ],
           ),
-        ),
-        Positioned(
-          right: 16,
-          bottom: 100,
-          child: FloatingActionButton.extended(
-            heroTag: 'grabber_fab',
-            onPressed: _openGrabberSheet,
-            icon: const Icon(Icons.video_collection_rounded),
-            label: Text('Grab (${kDemoGrabbedMedia.length})'),
+          // Filter chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: ['All', 'Video', 'Audio', 'Streams', 'Files'].map((f) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: ChoiceChip(
+                    label: Text(f),
+                    selected: _filter == f,
+                    onSelected: (_) => setState(() => _filter = f),
+                  ),
+                );
+              }).toList(),
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 6),
+          // Sort chips
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: ['Best Quality', 'Largest Size', 'Name A-Z', 'yt-dlp First'].map((s) {
+                return Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: FilterChip(
+                    label: Text(s, style: const TextStyle(fontSize: 11)),
+                    selected: _sort == s,
+                    onSelected: (_) => setState(() => _sort = s),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 10),
+          // yt-dlp extraction status card
+          NeoCard(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            borderRadius: 18,
+            child: Row(
+              children: [
+                Icon(Icons.bolt_rounded, color: p.accentBright, size: 20),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    switch (_ytState) {
+                      'starting' => 'Starting yt-dlp…',
+                      'extracting' => 'Extracting formats…',
+                      'done' => 'Found ${kDemoGrabbedMedia.length} formats',
+                      _ => 'Extract with yt-dlp (demo)',
+                    },
+                    style: TextStyle(
+                        color: p.textPrimary, fontSize: 12.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _ytState == 'starting' || _ytState == 'extracting'
+                      ? () => setState(() => _ytState = 'idle')
+                      : _triggerYtDlp,
+                  child: Text(_ytState == 'starting' || _ytState == 'extracting'
+                      ? 'Cancel'
+                      : 'Extract'),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          Flexible(
+            child: ListView.separated(
+              shrinkWrap: true,
+              itemCount: items.length,
+              separatorBuilder: (_, __) => const SizedBox(height: 8),
+              itemBuilder: (ctx, i) {
+                final m = items[i];
+                final checked = _selectedUrls.contains(m.url);
+                return NeoCard(
+                  borderRadius: 22,
+                  padding: const EdgeInsets.all(12),
+                  onTap: _bulkMode
+                      ? () {
+                          setState(() {
+                            if (checked) {
+                              _selectedUrls.remove(m.url);
+                            } else {
+                              _selectedUrls.add(m.url);
+                            }
+                          });
+                        }
+                      : null,
+                  child: Row(
+                    children: [
+                      if (_bulkMode)
+                        Checkbox(
+                          value: checked,
+                          onChanged: (v) {
+                            setState(() {
+                              if (v == true) {
+                                _selectedUrls.add(m.url);
+                              } else {
+                                _selectedUrls.remove(m.url);
+                              }
+                            });
+                          },
+                        ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: p.accentSoft,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(m.format,
+                            style: TextStyle(
+                                color: p.accentBright,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800)),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(m.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13)),
+                            const SizedBox(height: 3),
+                            Row(
+                              children: [
+                                Text('${m.quality} • ${m.codec} • ${m.sizeLabel}',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                                const SizedBox(width: 6),
+                                NeoBadge(
+                                  label: m.source,
+                                  color: m.source == 'yt-dlp' ? p.statusAudio : p.statusCompleted,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!_bulkMode)
+                        FilledButton.tonal(
+                          style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                          onPressed: () {
+                            widget.onDownloadOne(m);
+                            Navigator.pop(context);
+                          },
+                          child: const Text('Get'),
+                        ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                  onPressed: () {
+                    setState(() {
+                      _bulkMode = !_bulkMode;
+                      if (_bulkMode && _selectedUrls.isEmpty) {
+                        _selectedUrls.addAll(items.map((e) => e.url));
+                      }
+                    });
+                  },
+                  child: Text(_bulkMode ? 'Cancel Bulk' : 'Select Multiple'),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                  onPressed: () {
+                    final chosen = _bulkMode
+                        ? items.where((m) => _selectedUrls.contains(m.url)).toList()
+                        : items;
+                    if (chosen.isNotEmpty) {
+                      widget.onDownloadBulk(chosen);
+                    }
+                    Navigator.pop(context);
+                  },
+                  child: Text(_bulkMode
+                      ? 'Download (${_selectedUrls.length})'
+                      : 'Download All'),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
