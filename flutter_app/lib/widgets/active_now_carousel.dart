@@ -51,7 +51,7 @@ class ActiveNowCarousel extends StatelessWidget {
             ),
           ),
           SizedBox(
-            height: 152,
+            height: 176,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 16),

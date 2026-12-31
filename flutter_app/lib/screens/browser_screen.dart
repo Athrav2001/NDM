@@ -1054,10 +1054,12 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                             const SizedBox(height: 3),
                             Row(
                               children: [
-                                Text('${m.quality} • ${m.codec} • ${m.sizeLabel}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                                Expanded(
+                                  child: Text('${m.quality} • ${m.codec} • ${m.sizeLabel}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: p.textSecondary, fontSize: 11)),
+                                ),
                                 const SizedBox(width: 6),
                                 NeoBadge(
                                   label: m.source,

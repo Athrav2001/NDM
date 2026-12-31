@@ -14,8 +14,6 @@ class DownloadsScreen extends StatefulWidget {
   final VoidCallback onOpenBrowser;
   final VoidCallback onOpenSettings;
   final VoidCallback onStopAll;
-  final VoidCallback onStartQueues;
-  final VoidCallback onStopQueues;
   final void Function(String mode) onDeleteBulkMode;
   final void Function(DemoDownload item) onTogglePause;
   final void Function(DemoDownload item) onRemove;
@@ -28,8 +26,6 @@ class DownloadsScreen extends StatefulWidget {
     required this.onOpenBrowser,
     required this.onOpenSettings,
     required this.onStopAll,
-    required this.onStartQueues,
-    required this.onStopQueues,
     required this.onDeleteBulkMode,
     required this.onTogglePause,
     required this.onRemove,
@@ -148,23 +144,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   onTap: () {
                     Navigator.pop(ctx);
                     _openDeleteSubmenu();
-                  },
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(Icons.play_circle_outline_rounded, color: p.statusCompleted),
-                  title: const Text('Start All Queues'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    widget.onStartQueues();
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.pause_circle_outline_rounded, color: p.textSecondary),
-                  title: const Text('Stop All Queues'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    widget.onStopQueues();
                   },
                 ),
                 const Divider(height: 1),

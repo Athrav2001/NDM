@@ -7,7 +7,6 @@ import 'screens/adblock_screen.dart';
 import 'screens/browser_screen.dart';
 import 'screens/downloads_screen.dart';
 import 'screens/onboarding_screen.dart';
-import 'screens/queues_screen.dart';
 import 'screens/settings_screen.dart';
 import 'theme/neo_themes.dart';
 import 'widgets/add_download_sheet.dart';
@@ -119,10 +118,10 @@ class NdmHomeShell extends StatefulWidget {
 }
 
 class _NdmHomeShellState extends State<NdmHomeShell> {
+  // 0: Home, 1: Browser, 2: Menu/Settings
   int _tab = 0;
   int _nextId = 100;
   final List<DemoDownload> _downloads = buildInitialDemoDownloads();
-  final List<DemoQueue> _queues = buildInitialQueues();
 
   void _openAddMenu() {
     showModalBottomSheet(
@@ -195,7 +194,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => AddDownloadSheet(
-        queueNames: _queues.map((q) => q.name).toList(),
+        queueNames: const ['Default'],
         initialBatch: initialBatch,
         initialUrl: initialUrl,
         onAdd: ({
@@ -259,7 +258,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         category: media.group == 'Audio'
             ? MediaCategory.music
             : (media.group == 'Files' ? MediaCategory.archives : MediaCategory.videos),
-        queueName: 'Videos',
+        queueName: 'Default',
         progress: 0.06,
         sizeBytes: media.sizeBytes,
         downloadedLabel: '2.1 MB',
@@ -309,7 +308,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           downloads: _downloads,
           onOpenAddMenu: _openAddMenu,
           onOpenBrowser: () => setState(() => _tab = 1),
-          onOpenSettings: () => setState(() => _tab = 3),
+          onOpenSettings: () => setState(() => _tab = 2),
           onStopAll: () {
             setState(() {
               for (final d in _downloads) {
@@ -318,20 +317,6 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                     d.status == DownloadStatus.merging) {
                   d.status = DownloadStatus.paused;
                 }
-              }
-            });
-          },
-          onStartQueues: () {
-            setState(() {
-              for (final q in _queues) {
-                q.running = true;
-              }
-            });
-          },
-          onStopQueues: () {
-            setState(() {
-              for (final q in _queues) {
-                q.running = false;
               }
             });
           },
@@ -363,14 +348,6 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
                 _addGrabbedMedia(m);
               }
               _tab = 0;
-            });
-          },
-        ),
-      2 => QueuesScreen(
-          queues: _queues,
-          onAddQueue: (name) {
-            setState(() {
-              _queues.add(DemoQueue(name: name, maxConcurrent: 2, running: true, itemCount: 0));
             });
           },
         ),
@@ -469,7 +446,7 @@ class _FloatingPillNav extends StatelessWidget {
         filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
         child: Container(
           height: 62,
-          padding: const EdgeInsets.symmetric(horizontal: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: p.surface.withValues(alpha: p.isLight ? 0.94 : 0.90),
             borderRadius: radius,
@@ -483,11 +460,10 @@ class _FloatingPillNav extends StatelessWidget {
             ],
           ),
           child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            mainAxisAlignment: MainAxisAlignment.spaceAround,
             children: [
               _slot(p, 0, Icons.download_rounded, 'Home'),
               _slot(p, 1, Icons.public_rounded, 'Browser'),
-              _slot(p, 2, Icons.tune_rounded, 'Queue'),
               InkWell(
                 borderRadius: radius,
                 onTap: onAdd,
@@ -501,7 +477,7 @@ class _FloatingPillNav extends StatelessWidget {
                   child: Icon(Icons.add_rounded, color: p.onPrimary, size: 24),
                 ),
               ),
-              _slot(p, 3, Icons.menu_rounded, 'Menu'),
+              _slot(p, 2, Icons.menu_rounded, 'Menu'),
             ],
           ),
         ),

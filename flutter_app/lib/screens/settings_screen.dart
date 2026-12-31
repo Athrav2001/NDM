@@ -93,46 +93,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: widget.autoSystemTheme,
                 onChanged: widget.onAutoChanged,
               ),
+              const SizedBox(height: 10),
+              Text(
+                widget.autoSystemTheme
+                    ? 'Tap Violet Glass or Minimal Mono for Dark mode (Light uses Daylight Light):'
+                    : 'Choose Theme:',
+                style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+              ),
               const SizedBox(height: 8),
-              if (widget.autoSystemTheme) ...[
-                Text('Dark Mode Preset',
-                    style: TextStyle(color: p.textSecondary, fontSize: 12)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
+              Row(
+                children: NeoThemePreset.values.map((preset) {
+                  final selected = widget.autoSystemTheme
+                      ? (preset == widget.preferredDarkPreset ||
+                          preset == NeoThemePreset.daylightLight)
+                      : widget.manualPreset == preset;
+                  return Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(
+                          right: preset == NeoThemePreset.daylightLight ? 0 : 8),
                       child: _ThemeOptionCard(
-                        preset: NeoThemePreset.violetGlass,
-                        selected: widget.preferredDarkPreset == NeoThemePreset.violetGlass,
-                        onTap: () => widget.onPreferredDarkChanged(NeoThemePreset.violetGlass),
+                        preset: preset,
+                        selected: selected,
+                        onTap: () {
+                          if (widget.autoSystemTheme) {
+                            if (preset == NeoThemePreset.daylightLight) {
+                              widget.onAutoChanged(false);
+                              widget.onManualPresetChanged(preset);
+                            } else {
+                              widget.onPreferredDarkChanged(preset);
+                            }
+                          } else {
+                            widget.onManualPresetChanged(preset);
+                          }
+                        },
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: _ThemeOptionCard(
-                        preset: NeoThemePreset.minimalMono,
-                        selected: widget.preferredDarkPreset == NeoThemePreset.minimalMono,
-                        onTap: () => widget.onPreferredDarkChanged(NeoThemePreset.minimalMono),
-                      ),
-                    ),
-                  ],
-                ),
-              ] else
-                Row(
-                  children: NeoThemePreset.values.map((preset) {
-                    return Expanded(
-                      child: Padding(
-                        padding: EdgeInsets.only(
-                            right: preset == NeoThemePreset.daylightLight ? 0 : 8),
-                        child: _ThemeOptionCard(
-                          preset: preset,
-                          selected: widget.manualPreset == preset,
-                          onTap: () => widget.onManualPresetChanged(preset),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
+                  );
+                }).toList(),
+              ),
             ],
           ),
         ),

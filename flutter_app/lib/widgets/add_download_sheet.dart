@@ -298,18 +298,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                 divisions: 15,
                 onChanged: (v) => setState(() => _threads = v),
               ),
-              const SizedBox(height: 4),
-              Wrap(
-                spacing: 8,
-                children: widget.queueNames.map((q) {
-                  return ChoiceChip(
-                    label: Text(q),
-                    selected: q == _selectedQueue,
-                    onSelected: (_) => setState(() => _selectedQueue = q),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
               SizedBox(
                 width: double.infinity,
                 height: 50,
