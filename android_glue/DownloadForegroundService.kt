@@ -12,7 +12,6 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
 class DownloadForegroundService : Service() {
-    private val nativeEngine = NativeEngineBridge()
 
     companion object {
         const val CHANNEL_ID = "ndm_downloads"
@@ -72,7 +71,7 @@ class DownloadForegroundService : Service() {
             }
             ACTION_UPDATE -> {
                 val count = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1)
-                if (!nativeEngine.shouldKeepAliveService(count, 0, 0)) {
+                if (!NativeEngineBridge.shouldKeepAliveService(count, 0, 0)) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
                     return START_NOT_STICKY
