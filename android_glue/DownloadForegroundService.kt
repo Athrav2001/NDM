@@ -230,7 +230,19 @@ class DownloadForegroundService : Service() {
         return true
     }
 
+    private fun promoteImmediately() {
+        val notification = buildNotification(1, "NDM downloads", "Updating download status…", 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // startForegroundService() has a short deadline. Promote before native initialization,
+        // item queries, or notification updates can block the service start path.
+        promoteImmediately()
         when (intent?.action) {
             ACTION_RECOVER -> {
                 val pending = buildNotification(1, "NDM", "Recovering downloads", 0)

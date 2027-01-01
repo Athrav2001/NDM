@@ -801,15 +801,18 @@ class NdmDownloadManager {
     var videoDownloadedBytes = 0;
     onUpdate();
     try {
-      Future<void> downloadFormat({required String path, required String id, required String currentProcessId, required String headersRaw, required double progressStart, required double progressScale}) async {
+      Future<void> downloadFormat({required String path, required String id, required String currentProcessId, required String headersRaw}) async {
         final isAudioStage = currentProcessId.endsWith('_audio') ||
             item.categoryLabel.toLowerCase() == 'audio';
         item.status = isAudioStage
             ? DownloadStatus.audio
             : DownloadStatus.downloading;
+        item.progress = 0;
         item.speedLabel = isAudioStage
             ? 'Starting audio…'
             : 'Starting video…';
+        item.speedBps = 0;
+        item.etaLabel = '—';
         onUpdate();
         final savedPath = await NdmAndroidBridge.downloadWithYtDlp(
           url: pageUrl,
@@ -826,8 +829,10 @@ class NdmDownloadManager {
             item.status = isAudioStage
                 ? DownloadStatus.audio
                 : DownloadStatus.downloading;
-            item.progress = ((progressStart + transferPercent * progressScale) / 100)
-                .clamp(0.0, 0.99)
+            // Audio and video are downloaded sequentially. Show each stream's own
+            // yt-dlp percentage instead of making video begin at an artificial 50%.
+            item.progress = (transferPercent / 100)
+                .clamp(0.0, 1.0)
                 .toDouble();
             final reportedTotal = _parseYtDlpTotalBytes(line);
             if (reportedTotal > 0) {
@@ -890,6 +895,10 @@ class NdmDownloadManager {
         } else if (!isAudioStage && videoTotalBytes > 0) {
           videoDownloadedBytes = videoTotalBytes;
         }
+        item.progress = 1.0;
+        item.speedBps = 0;
+        item.speedLabel = isAudioStage ? 'Audio downloaded' : 'Video downloaded';
+        onUpdate();
       }
 
       final audioFormatId = item.ytDlpAudioFormatId.trim();
@@ -899,16 +908,12 @@ class NdmDownloadManager {
           id: audioFormatId,
           currentProcessId: '${processId}_audio',
           headersRaw: item.pairedAudioHeaders.isNotEmpty ? item.pairedAudioHeaders : item.headersRaw,
-          progressStart: 0,
-          progressScale: 50,
         );
         await downloadFormat(
           path: videoTemp.path,
           id: item.ytDlpFormatId.trim(),
           currentProcessId: processId,
           headersRaw: item.headersRaw,
-          progressStart: 50,
-          progressScale: 50,
         );
         item.status = DownloadStatus.merging;
         item.speedLabel = 'Muxing A/V (FFmpeg)…';
@@ -931,8 +936,6 @@ class NdmDownloadManager {
           id: item.ytDlpFormatId.trim(),
           currentProcessId: processId,
           headersRaw: item.headersRaw,
-          progressStart: 0,
-          progressScale: 100,
         );
         if (await target.exists()) await target.delete();
         await videoTemp.rename(target.path);
