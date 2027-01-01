@@ -46,9 +46,15 @@ int _parseYtDlpSpeedBps(String line) {
   return (amount * multiplier).round();
 }
 
+double _parseYtDlpProgressPercent(String line, double fallback) {
+  final match = RegExp(r'\b(\d{1,3}(?:\.\d+)?)%').firstMatch(line);
+  final parsed = match == null ? fallback : double.tryParse(match.group(1) ?? '');
+  return (parsed ?? fallback).clamp(0.0, 100.0).toDouble();
+}
+
 int _parseYtDlpTotalBytes(String line) {
   final match = RegExp(
-    r'\bof\s+([\d,]+(?:\.\d+)?)\s*([KMGT]?i?B)\b',
+    r'\bof\s+~?([\d,]+(?:\.\d+)?)\s*([KMGT]?i?B)\b',
     caseSensitive: false,
   ).firstMatch(line);
   if (match == null) return 0;
@@ -529,15 +535,17 @@ class NdmDownloadManager {
           userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
           headersRaw: headersRaw,
           formatId: id.isEmpty ? null : id,
+          infoJsonPath: item.ytDlpInfoJsonPath,
           preferCookies: item.ytDlpUsedCookies,
           processId: currentProcessId,
           onProgress: (percent, line) {
             if (task.cancelled) return;
+            final transferPercent = _parseYtDlpProgressPercent(line, percent);
             item.status = isAudioStage
                 ? DownloadStatus.audio
                 : DownloadStatus.downloading;
-            item.progress = ((progressStart + percent * progressScale) / 100)
-                .clamp(0.0, 0.999)
+            item.progress = ((progressStart + transferPercent * progressScale) / 100)
+                .clamp(0.0, 0.99)
                 .toDouble();
             final reportedTotal = _parseYtDlpTotalBytes(line);
             if (reportedTotal > 0) {
@@ -548,9 +556,9 @@ class NdmDownloadManager {
               }
             }
             if (isAudioStage && audioTotalBytes > 0) {
-              audioDownloadedBytes = (audioTotalBytes * percent / 100).round();
+              audioDownloadedBytes = (audioTotalBytes * transferPercent / 100).round();
             } else if (!isAudioStage && videoTotalBytes > 0) {
-              videoDownloadedBytes = (videoTotalBytes * percent / 100).round();
+              videoDownloadedBytes = (videoTotalBytes * transferPercent / 100).round();
             }
             final isPaired = item.ytDlpAudioFormatId.trim().isNotEmpty;
             final actualTotal = isPaired && audioTotalBytes > 0 && videoTotalBytes > 0
@@ -578,7 +586,7 @@ class NdmDownloadManager {
             item.speedBps = _parseYtDlpSpeedBps(line);
             item.speedLabel = item.speedBps > 0
                 ? '${formatBytes(item.speedBps)}/s'
-                : 'yt-dlp ${percent.toStringAsFixed(0)}%';
+                : 'yt-dlp ${transferPercent.toStringAsFixed(0)}%';
             if (item.sizeBytes > 0 && item.speedBps > 0) {
               final remaining = (item.sizeBytes * (1 - item.progress)).round();
               final seconds = remaining ~/ item.speedBps;
@@ -817,10 +825,6 @@ class NdmDownloadManager {
         ? item.threads.clamp(1, 32)
         : 1;
 
-    if (threads == 1 && totalBytes > 0 && item.progress == 0) {
-      NdmFfi.preallocateFile(workFile.path, totalBytes);
-    }
-
     if (threads == 1) {
       await _downloadSingleStream(item, task, uri, workFile, totalBytes);
     } else {
@@ -926,7 +930,8 @@ class NdmDownloadManager {
       await _downloadSingleStreamNative(item, task, uri, workFile, totalBytes);
       return;
     }
-    final existingLen = await workFile.exists() ? await workFile.length() : 0;
+    final diskLength = await workFile.exists() ? await workFile.length() : 0;
+    final existingLen = item.progress > 0 ? diskLength : 0;
     final client = _createClient(uri, item);
     task.clients.add(client);
 
@@ -989,7 +994,8 @@ class NdmDownloadManager {
     File workFile,
     int totalBytes,
   ) async {
-    final existingLen = await workFile.exists() ? await workFile.length() : 0;
+    final diskLength = await workFile.exists() ? await workFile.length() : 0;
+    final existingLen = item.progress > 0 ? diskLength : 0;
     final append = existingLen > 0 && item.resumeSupport == 'Yes';
     final rangeStart = append ? existingLen : -1;
     final downloadId = item.id;

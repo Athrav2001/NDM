@@ -161,7 +161,12 @@ object YtDlpBridge {
                     onError(useful.ifBlank { "No downloadable media links found by yt-dlp." })
                     return@execute
                 }
-                onSuccess(parsed)
+                val infoJsonPath = savePrivateInfoJson(appCtx, rawJson)
+                onSuccess(
+                    parsed.map { item ->
+                        if (infoJsonPath == null) item else item + ("infoJsonPath" to infoJsonPath)
+                    }
+                )
             } catch (e: Exception) {
                 onError(e.message?.takeIf { it.isNotBlank() } ?: "yt-dlp extraction failed")
             } finally {
@@ -172,12 +177,35 @@ object YtDlpBridge {
     }
 
     private fun repairCorruptedBinary(context: Context) {
-        val dir = File(context.noBackupFilesDir, "youtubedl-android")
+        val appContext = context.applicationContext
+        val dir = File(appContext.noBackupFilesDir, "youtubedl-android/yt-dlp")
         runCatching {
             if (dir.exists()) dir.deleteRecursively()
         }
-        YoutubeDL.getInstance().init(context)
+        runCatching {
+            appContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .remove(UPDATE_KEY)
+                .apply()
+        }
+        initialized = false
+        updateCheckedThisSession = false
+        YoutubeDL.getInstance().init(appContext)
+        initialized = true
     }
+
+    private fun savePrivateInfoJson(context: Context, rawJson: String): String? = runCatching {
+        // Context cache keeps yt-dlp metadata private and available to the paired download.
+        val cacheDir = File(context.cacheDir, "ytdlp_info")
+        if (!cacheDir.exists()) cacheDir.mkdirs()
+        val file = File.createTempFile("ndm_info_", ".json", cacheDir)
+        file.setReadable(false, false)
+        file.setWritable(false, false)
+        file.setReadable(true, true)
+        file.setWritable(true, true)
+        file.writeText(rawJson)
+        file.absolutePath
+    }.getOrNull()
 
     /** Mirrors OG YtDlpRuntime: keep the bundled yt-dlp current at most once per 24 hours. */
     private fun prepareEngine(context: Context) {
@@ -211,32 +239,40 @@ object YtDlpBridge {
         cookieHeader: String?,
     ): File? {
         if (cookieHeader.isNullOrBlank()) return null
-        val host = runCatching { URL(pageUrl).host.orEmpty() }.getOrDefault("")
-        if (host.isBlank()) return null
-        val domain = if (host.startsWith(".")) host else ".$host"
-        val expiry = (System.currentTimeMillis() / 1000L) + 86_400L * 30L
         return runCatching {
+            val parsed = URL(pageUrl)
+            val rawHost = parsed.host?.takeIf { it.isNotBlank() }?.lowercase(Locale.US)
+                ?: return@runCatching null
+            val secure = parsed.protocol.equals("https", ignoreCase = true)
+            val isYouTube = rawHost == "youtube.com" || rawHost.endsWith(".youtube.com") ||
+                rawHost == "youtu.be" || rawHost.endsWith(".youtu.be")
+            val domain = if (isYouTube) ".youtube.com" else rawHost
+            val includeSubdomains = if (domain.startsWith(".")) "TRUE" else "FALSE"
             val file = File.createTempFile("ndm_ck_", ".txt", context.cacheDir)
             file.setReadable(false, false)
             file.setWritable(false, false)
             file.setReadable(true, true)
             file.setWritable(true, true)
-            val sb = StringBuilder("# Netscape HTTP Cookie File\n")
-            cookieHeader.split(";").forEach { pair ->
-                val idx = pair.indexOf('=')
-                if (idx > 0) {
+            val lines = buildList {
+                add("# Netscape HTTP Cookie File")
+                cookieHeader.split(';').forEach { pair ->
+                    val idx = pair.indexOf('=')
+                    if (idx <= 0) return@forEach
                     val name = pair.substring(0, idx).trim()
                     val value = pair.substring(idx + 1).trim()
-                    if (name.isNotEmpty()) {
-                        sb.append(domain).append('\t')
-                            .append("TRUE\t/\tTRUE\t")
-                            .append(expiry).append('\t')
-                            .append(name).append('\t')
-                            .append(value).append('\n')
+                    if (name.isNotEmpty() &&
+                        name.none { it == '\r' || it == '\n' || it == '\t' || it == ' ' } &&
+                        value.none { it == '\r' || it == '\n' || it == '\t' }
+                    ) {
+                        add("$domain\t$includeSubdomains\t/\t${if (secure) "TRUE" else "FALSE"}\t0\t$name\t$value")
                     }
                 }
             }
-            file.writeText(sb.toString())
+            if (lines.size <= 1) {
+                file.delete()
+                return@runCatching null
+            }
+            file.writeText(lines.joinToString("\n", postfix = "\n"))
             file
         }.getOrNull()
     }
@@ -538,6 +574,10 @@ object YtDlpBridge {
         return (lines.lastOrNull { it.contains("ERROR:", ignoreCase = true) } ?: lines.lastOrNull())?.take(160).orEmpty()
     }
 
+    private fun isHttp403Failure(text: String): Boolean =
+        listOf("HTTP Error 403", "403: Forbidden", "403 Forbidden")
+            .any { it in text }
+
     /**
      * Exact port of OG AndroidYtDlpFallbackHandler.kt:
      * Downloads media directly via bundled yt-dlp when direct HTTP fails (403 / YouTube / protected CDN).
@@ -549,6 +589,7 @@ object YtDlpBridge {
         userAgent: String?,
         headersRaw: String,
         formatId: String?,
+        infoJsonPath: String?,
         preferCookies: Boolean,
         processId: String,
         onProgress: (Float, String) -> Unit,
@@ -560,16 +601,35 @@ object YtDlpBridge {
             val outFile = File(outputPath)
             outFile.parentFile?.mkdirs()
             val isYt = isYouTubeUrl(pageUrl)
+            val infoJsonFile = infoJsonPath
+                ?.takeIf { it.isNotBlank() }
+                ?.let(::File)
+                ?.takeIf { it.exists() && it.isFile && it.length() > 0L }
             val cookieHeader = runCatching {
                 CookieManager.getInstance().getCookie(pageUrl)
             }.getOrNull()
-            val cookieFile = writeTempNetscapeCookieFile(appCtx, pageUrl, cookieHeader)
+            val cookieFromHeaders = headersRaw.lineSequence()
+                .mapNotNull { line ->
+                    val colon = line.indexOf(':')
+                    if (colon <= 0 || !line.substring(0, colon).trim().equals("Cookie", true)) null
+                    else line.substring(colon + 1).trim().takeIf { it.isNotEmpty() }
+                }
+                .firstOrNull()
+            val effectiveCookieHeader = cookieHeader?.takeIf { it.isNotBlank() } ?: cookieFromHeaders
+            val cookieFile = writeTempNetscapeCookieFile(appCtx, pageUrl, effectiveCookieHeader)
 
             try {
                 prepareEngine(appCtx)
 
-                fun runOnce(useCookies: Boolean): com.yausername.youtubedl_android.YoutubeDLResponse {
-                    val req = YoutubeDLRequest(pageUrl).apply {
+                fun runOnce(
+                    useCookies: Boolean,
+                    useInfoJson: Boolean,
+                ): com.yausername.youtubedl_android.YoutubeDLResponse {
+                    val req = if (useInfoJson && infoJsonFile != null) {
+                        YoutubeDLRequest(emptyList())
+                    } else {
+                        YoutubeDLRequest(pageUrl)
+                    }.apply {
                         addOption("--no-playlist")
                         addOption("--newline")
                         addOption("--continue")
@@ -578,6 +638,9 @@ object YtDlpBridge {
                         addOption("--fragment-retries", "3")
                         addOption("--socket-timeout", "15")
                         addOption("--http-chunk-size", "10M")
+                        if (useInfoJson && infoJsonFile != null) {
+                            addOption("--load-info-json", infoJsonFile.absolutePath)
+                        }
                         addOption("-f", formatId?.takeIf { it.isNotBlank() }
                             ?: "bestvideo[ext=mp4][height>=480][height<=1440]+bestaudio[ext=m4a]/best[ext=mp4][height>=480][height<=1440]/best[ext=mp4]/best")
                         if (isYt) {
@@ -628,31 +691,42 @@ object YtDlpBridge {
                     }
                 }
 
+                var useInfoJson = infoJsonFile != null
                 var useCookies = cookieFile != null && (preferCookies || !isYt)
                 var resp = try {
-                    runOnce(useCookies)
+                    runOnce(useCookies, useInfoJson)
                 } catch (e: Exception) {
                     val msg = e.message.orEmpty()
                     if ("ZipImportError" in msg || "bad local file header" in msg) {
                         repairCorruptedBinary(appCtx)
                         initialized = true
-                        runOnce(useCookies)
-                    } else if (cookieFile != null && !useCookies && ("403" in msg || "Sign in" in msg)) {
-                        useCookies = true
-                        runOnce(true)
+                        runOnce(useCookies, useInfoJson)
+                    } else if ((useInfoJson || (!useCookies && cookieFile != null)) &&
+                        (isHttp403Failure(msg) || "sign in" in msg.lowercase(Locale.US))
+                    ) {
+                        useCookies = cookieFile != null
+                        useInfoJson = false
+                        runOnce(useCookies, false)
                     } else {
                         throw e
                     }
                 }
 
-                if (resp.exitCode != 0 && cookieFile != null && !useCookies && ("403" in resp.err || "Sign in" in resp.err)) {
-                    useCookies = true
-                    resp = runOnce(true)
+                val responseText = "${resp.err.orEmpty()}\n${resp.out.orEmpty()}"
+                if (resp.exitCode != 0 && (useInfoJson || (!useCookies && cookieFile != null)) &&
+                    (isHttp403Failure(responseText) || "sign in" in responseText.lowercase(Locale.US))
+                ) {
+                    useCookies = cookieFile != null
+                    useInfoJson = false
+                    resp = runOnce(useCookies, false)
                 }
 
-                if ((!outFile.exists() || outFile.length() == 0L) && !useCookies && cookieFile != null) {
-                    useCookies = true
-                    resp = runOnce(true)
+                if ((!outFile.exists() || outFile.length() == 0L) &&
+                    (useInfoJson || (!useCookies && cookieFile != null))
+                ) {
+                    useCookies = cookieFile != null
+                    useInfoJson = false
+                    resp = runOnce(useCookies, false)
                 }
 
                 if (resp.exitCode != 0) {

@@ -11,6 +11,7 @@ class NdmAndroidBridge {
   static void setEventHandler({
     void Function(String url)? onSharedUrl,
     void Function()? onBrowserLaunch,
+    void Function()? onHomeLaunch,
     void Function()? onNotificationPauseAll,
     void Function()? onNotificationStopAll,
   }) {
@@ -18,6 +19,9 @@ class NdmAndroidBridge {
       switch (call.method) {
         case 'onBrowserLaunch':
           onBrowserLaunch?.call();
+          break;
+        case 'onHomeLaunch':
+          onHomeLaunch?.call();
           break;
         case 'onSharedUrl':
           final url = call.arguments as String?;
@@ -245,6 +249,7 @@ class NdmAndroidBridge {
     String? userAgent,
     String headersRaw = '',
     String? formatId,
+    String infoJsonPath = '',
     bool preferCookies = false,
     void Function(double progress, String line)? onProgress,
     String processId = 'ndm_ytdlp_dl',
@@ -259,6 +264,7 @@ class NdmAndroidBridge {
           'userAgent': userAgent,
           'headersRaw': headersRaw,
           'formatId': formatId,
+          'infoJsonPath': infoJsonPath,
           'preferCookies': preferCookies,
           'processId': processId,
         },

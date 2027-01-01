@@ -122,6 +122,7 @@ class DemoDownload {
   String ytDlpFormatId;
   String ytDlpAudioFormatId;
   bool ytDlpUsedCookies;
+  String ytDlpInfoJsonPath;
   bool useYtDlpFallback;
 
   DemoDownload({
@@ -168,6 +169,7 @@ class DemoDownload {
     this.ytDlpFormatId = '',
     this.ytDlpAudioFormatId = '',
     this.ytDlpUsedCookies = false,
+    this.ytDlpInfoJsonPath = '',
     this.useYtDlpFallback = false,
   }) : addedAt = addedAt ?? DateTime.now();
 
@@ -249,6 +251,7 @@ class DemoGrabbedMedia {
   final String ytDlpFormatId;
   final String ytDlpAudioFormatId;
   final bool ytDlpUsedCookies;
+  final String ytDlpInfoJsonPath;
   final int partsCount;
 
   const DemoGrabbedMedia({
@@ -272,6 +275,7 @@ class DemoGrabbedMedia {
     this.ytDlpFormatId = '',
     this.ytDlpAudioFormatId = '',
     this.ytDlpUsedCookies = false,
+    this.ytDlpInfoJsonPath = '',
     this.partsCount = 0,
   });
 

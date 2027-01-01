@@ -615,6 +615,7 @@ class NdmStorage {
           ytDlpFormatId: m['ytDlpFormatId'] as String? ?? '',
           ytDlpAudioFormatId: m['ytDlpAudioFormatId'] as String? ?? '',
           ytDlpUsedCookies: m['ytDlpUsedCookies'] as bool? ?? false,
+          ytDlpInfoJsonPath: m['ytDlpInfoJsonPath'] as String? ?? '',
           useYtDlpFallback: m['useYtDlpFallback'] as bool? ?? false,
           parts: rawParts
               .map((p) => DemoPart.fromJson(p as Map<String, dynamic>))
@@ -670,6 +671,7 @@ class NdmStorage {
                 'ytDlpFormatId': d.ytDlpFormatId,
                 'ytDlpAudioFormatId': d.ytDlpAudioFormatId,
                 'ytDlpUsedCookies': d.ytDlpUsedCookies,
+                'ytDlpInfoJsonPath': d.ytDlpInfoJsonPath,
                 'useYtDlpFallback': d.useYtDlpFallback,
                 'parts': d.parts.map((p) => p.toJson()).toList(),
               })

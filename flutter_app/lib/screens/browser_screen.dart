@@ -65,6 +65,15 @@ class _BrowserScreenState extends State<BrowserScreen> {
     (name: 'Twitch', url: 'https://twitch.tv', icon: Icons.live_tv_outlined),
   ];
 
+  static const Map<String, String> _userAgentValues = {
+    'Android':
+        'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36',
+    'iPhone':
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1',
+    'Desktop':
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+  };
+
   DemoBrowserTab get _activeTab => _tabs[_activeTabIndex.clamp(0, _tabs.length - 1)];
 
   void _nativeLoadUrl(String url) {
@@ -118,8 +127,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _nativeSetDesktopMode(bool desktop) {
-    _nativeWebCh?.invokeMethod('setDesktopMode', {'enabled': desktop});
+  void _nativeSetUserAgent(String preset, {bool reload = false}) {
+    _nativeWebCh?.invokeMethod('setUserAgent', {
+      'userAgent': _userAgentValues[preset] ?? _userAgentValues['Android'],
+      'reload': reload,
+    });
   }
 
   void _onNativeViewCreated(int viewId) {
@@ -159,8 +171,38 @@ class _BrowserScreenState extends State<BrowserScreen> {
             _isLoading = false;
             _activeTab.url = u;
             _urlCtrl.text = u;
+            _recordHistoryVisit(u, _activeTab.title);
           });
           NdmStorage.saveTabs(_tabs);
+          _publishLiveLinks();
+          break;
+        case 'onUrlChanged':
+          final u = args['url'] as String? ?? '';
+          if (u.isEmpty) break;
+          setState(() {
+            _activeTab.url = u;
+            _urlCtrl.text = u;
+            _recordHistoryVisit(u, _activeTab.title);
+          });
+          NdmStorage.saveTabs(_tabs);
+          _nativeWebCh?.invokeMethod('setCurrentUrl', {'url': u});
+          _publishLiveLinks();
+          break;
+        case 'onOpenWindow':
+          final target = args['url'] as String? ?? '';
+          if (!target.startsWith('http://') && !target.startsWith('https://')) break;
+          setState(() {
+            _tabs.add(DemoBrowserTab(
+              id: DateTime.now().millisecondsSinceEpoch,
+              title: Uri.tryParse(target)?.host ?? 'New Tab',
+              url: target,
+            ));
+            _activeTabIndex = _tabs.length - 1;
+            _urlCtrl.text = target;
+            _isLoading = true;
+          });
+          NdmStorage.saveTabs(_tabs);
+          _nativeLoadUrl(target);
           _publishLiveLinks();
           break;
         case 'onMediaSniffed':
@@ -195,9 +237,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     });
 
     ch.invokeMethod('setAdBlock', {'enabled': _adBlockEnabled});
-    if (_userAgent == 'Desktop') {
-      _nativeSetDesktopMode(true);
-    }
+    _nativeSetUserAgent(_userAgent);
     final target = _pendingNativeUrl ?? _activeTab.url;
     _pendingNativeUrl = null;
     if (target.isNotEmpty) {
@@ -250,6 +290,24 @@ class _BrowserScreenState extends State<BrowserScreen> {
       links.add((label: '${m.format} · ${m.title}', url: m.url));
     }
     widget.onLiveLinksChanged?.call(links);
+  }
+
+  void _recordHistoryVisit(String url, String title) {
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return;
+    final now = DateTime.now();
+    final timeLabel =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    _history.removeWhere((entry) => entry.url == url);
+    _history.insert(
+      0,
+      DemoHistoryEntry(
+        title: title.trim().isNotEmpty ? title.trim() : (Uri.tryParse(url)?.host ?? url),
+        url: url,
+        timeLabel: timeLabel,
+      ),
+    );
+    if (_history.length > 500) _history.removeRange(500, _history.length);
+    NdmStorage.saveHistory(_history);
   }
 
   Future<void> _recordSniffedUrl(String rawUrl, {String headersRaw = ''}) async {
@@ -408,22 +466,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
       engineId: NdmStorage.searchEngineId,
     );
 
-    final now = DateTime.now();
-    final timeStr = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-
     setState(() {
       _activeTab.url = target;
       _activeTab.title = Uri.tryParse(target)?.host ?? trimmed;
       _urlCtrl.text = target;
       _isLoading = true;
       _loadProgress = 0.15;
-      _history.insert(
-        0,
-        DemoHistoryEntry(title: _activeTab.title, url: target, timeLabel: timeStr),
-      );
     });
     NdmStorage.saveTabs(_tabs);
-    NdmStorage.saveHistory(_history);
     _nativeLoadUrl(target);
     _publishLiveLinks();
   }
@@ -433,9 +483,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (pageUrl.isEmpty || !pageUrl.startsWith('http')) {
       throw Exception('Open a valid webpage first.');
     }
-    final ua = _userAgent == 'Desktop'
-        ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36'
-        : null;
+    final ua = _userAgentValues[_userAgent] ?? _userAgentValues['Android'];
     final items = await NdmAndroidBridge.extractWithYtDlp(pageUrl, userAgent: ua);
     int added = 0;
     if (mounted) {
@@ -468,6 +516,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               ytDlpFormatId: m['formatId'] as String? ?? '',
               ytDlpAudioFormatId: m['pairedAudioFormatId'] as String? ?? '',
               ytDlpUsedCookies: m['usedCookies'] as bool? ?? false,
+              ytDlpInfoJsonPath: m['infoJsonPath'] as String? ?? '',
               partsCount: (m['partsCount'] as num?)?.toInt() ?? 0,
             ),
           );
@@ -1174,7 +1223,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   onTap: () {
                     setState(() => _userAgent = preset.name);
                     NdmStorage.setUserAgentPreset(preset.name);
-                    _nativeSetDesktopMode(preset.name == 'Desktop');
+                    _nativeSetUserAgent(preset.name, reload: true);
                     Navigator.pop(ctx);
                   },
                 );
@@ -1468,6 +1517,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           creationParams: <String, dynamic>{
             'initialUrl': _activeTab.url,
             'adBlock': _adBlockEnabled,
+            'userAgent': _userAgentValues[_userAgent] ?? _userAgentValues['Android'],
           },
           creationParamsCodec: const StandardMessageCodec(),
           onPlatformViewCreated: _onNativeViewCreated,

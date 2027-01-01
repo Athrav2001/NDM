@@ -71,6 +71,12 @@ class MainActivity : FlutterActivity() {
             methodChannel?.invokeMethod("onBrowserLaunch", null)
             return
         }
+        if (intent.action == Intent.ACTION_MAIN &&
+            intent.component?.className == MainActivity::class.java.name
+        ) {
+            methodChannel?.invokeMethod("onHomeLaunch", null)
+            return
+        }
         val url = extractSharedUrl(intent)
         if (!url.isNullOrBlank()) {
             methodChannel?.invokeMethod("onSharedUrl", url)
@@ -321,6 +327,7 @@ class MainActivity : FlutterActivity() {
                     val ua = call.argument<String>("userAgent")
                     val headersRaw = call.argument<String>("headersRaw") ?: ""
                     val formatId = call.argument<String>("formatId")
+                    val infoJsonPath = call.argument<String>("infoJsonPath")
                     val preferCookies = call.argument<Boolean>("preferCookies") ?: false
                     val processId = call.argument<String>("processId") ?: "ndm_ytdlp_dl"
                     YtDlpBridge.downloadToFileAsync(
@@ -330,6 +337,7 @@ class MainActivity : FlutterActivity() {
                         userAgent = ua,
                         headersRaw = headersRaw,
                         formatId = formatId,
+                        infoJsonPath = infoJsonPath,
                         preferCookies = preferCookies,
                         processId = processId,
                         onProgress = { pct, line ->

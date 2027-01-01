@@ -150,6 +150,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   int _nextId = 100;
   late final List<DemoDownload> _downloads;
   late final NdmDownloadManager _manager;
+  final ValueNotifier<int> _downloadUpdates = ValueNotifier<int>(0);
   List<({String label, String url})> _liveBrowserLinks = [];
   String? _pendingBrowserUrl;
 
@@ -162,7 +163,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     }
     _manager = NdmDownloadManager(
       onUpdate: () {
-        if (mounted) setState(() {});
+        if (mounted) {
+          _downloadUpdates.value++;
+          setState(() {});
+        }
         NdmStorage.saveDownloads(_downloads);
       },
       onCompleted: (item) {
@@ -171,10 +175,6 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           SnackBar(
             content: Text('Finished: ${item.name}'),
             duration: const Duration(seconds: 2),
-            action: SnackBarAction(
-              label: 'Open',
-              onPressed: () => NdmAndroidBridge.openFile(item.fullPath),
-            ),
           ),
         );
       },
@@ -186,6 +186,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       onBrowserLaunch: () {
         if (!mounted) return;
         setState(() => _tab = 1);
+      },
+      onHomeLaunch: () {
+        if (!mounted) return;
+        setState(() => _tab = 0);
       },
       onSharedUrl: (url) {
         if (!mounted) return;
@@ -209,6 +213,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   @override
   void dispose() {
     _manager.pauseAll();
+    _downloadUpdates.dispose();
     NdmStorage.saveDownloads(_downloads);
     super.dispose();
   }
@@ -295,21 +300,24 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DownloadDetailSheet(
-        item: item,
-        onTogglePause: () {
-          if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
-            _manager.startDownload(item);
-          } else if (item.status != DownloadStatus.completed) {
-            _manager.pauseDownload(item.id);
-          }
-        },
-        onRemove: () => _removeItem(item, false),
-        onRename: () {},
-        onChanged: () {
-          if (mounted) setState(() {});
-          NdmStorage.saveDownloads(_downloads);
-        },
+      builder: (_) => ValueListenableBuilder<int>(
+        valueListenable: _downloadUpdates,
+        builder: (context, _, __) => DownloadDetailSheet(
+          item: item,
+          onTogglePause: () {
+            if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
+              _manager.startDownload(item);
+            } else if (item.status != DownloadStatus.completed) {
+              _manager.pauseDownload(item.id);
+            }
+          },
+          onRemove: () => _removeItem(item, false),
+          onRename: () {},
+          onChanged: () {
+            if (mounted) setState(() {});
+            NdmStorage.saveDownloads(_downloads);
+          },
+        ),
       ),
     );
   }
@@ -417,6 +425,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           ytDlpFormatId: useYtDlp ? grabbed!.ytDlpFormatId : '',
           ytDlpAudioFormatId: useYtDlp ? grabbed!.ytDlpAudioFormatId : '',
           ytDlpUsedCookies: useYtDlp && grabbed!.ytDlpUsedCookies,
+          ytDlpInfoJsonPath: useYtDlp ? grabbed!.ytDlpInfoJsonPath : '',
           useYtDlpFallback: useYtDlp,
           parts: const [],
         );
@@ -466,6 +475,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       ytDlpFormatId: media.ytDlpFormatId,
       ytDlpAudioFormatId: media.ytDlpAudioFormatId,
       ytDlpUsedCookies: media.ytDlpUsedCookies,
+      ytDlpInfoJsonPath: media.ytDlpInfoJsonPath,
       useYtDlpFallback: media.source == 'yt-dlp',
       parts: const [],
     );
