@@ -145,7 +145,7 @@ class DownloadForegroundService : Service() {
             }
             if (kind !in setOf(5, 6, 7)) {
                 val cancelIntent = Intent(this, DownloadForegroundService::class.java).apply {
-                    action = ACTION_ITEM_CANCEL
+                    this.action = ACTION_ITEM_CANCEL
                     putExtra("downloadId", id)
                 }
                 val pending = PendingIntent.getService(this, 4000 + (id % 100000).toInt(), cancelIntent,
