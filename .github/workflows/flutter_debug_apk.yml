@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: |
           if [ ! -d "flutter_app/android" ]; then
-            flutter create --platforms=android --org com.neo --project-name neo_downloader_2 /tmp/ndm_scaffold
+            flutter create --platforms=android --org com.neo --project-name ndm /tmp/ndm_scaffold
             cp -r /tmp/ndm_scaffold/android flutter_app/android
             rm -rf /tmp/ndm_scaffold
           fi
@@ -75,7 +75,7 @@ jobs:
           sed -i 's/android:label="[^"]*"/android:label="NDM"/g' "$MANIFEST"
 
           # Copy Kotlin Android glue & FileProvider paths
-          KDIR="flutter_app/android/app/src/main/kotlin/com/neo/neo_downloader_2"
+          KDIR="flutter_app/android/app/src/main/kotlin/com/neo/ndm"
           mkdir -p "$KDIR" flutter_app/android/app/src/main/res/xml
           cp android_glue/MainActivity.kt "$KDIR/MainActivity.kt"
           cp android_glue/DownloadForegroundService.kt "$KDIR/DownloadForegroundService.kt"

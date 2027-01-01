@@ -1,4 +1,4 @@
-package com.neo.neo_downloader_2
+package com.neo.ndm
 
 /** Small JNI surface over the ndm_* C API used by Android service code. */
 class NativeEngineBridge {

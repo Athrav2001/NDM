@@ -1,5 +1,5 @@
-name: neo_downloader_2
-description: "Neo Downloader 2 — Flutter (Dart) UI + C++20 Engine"
+name: ndm
+description: "NDM — Flutter (Dart) UI + C++20 Engine"
 publish_to: "none"
 version: 2.0.0+1
 

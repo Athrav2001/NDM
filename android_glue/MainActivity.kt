@@ -1,4 +1,4 @@
-package com.neo.neo_downloader_2
+package com.neo.ndm
 
 import android.Manifest
 import android.content.BroadcastReceiver
@@ -35,7 +35,7 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "com.neo.ndm/android"
         private const val REQ_STORAGE = 2001
         private const val REQ_NOTIF = 2002
-        private const val BROWSER_ALIAS = "com.neo.neo_downloader_2.BrowserAlias"
+        private const val BROWSER_ALIAS = "com.neo.ndm.BrowserAlias"
     }
 
     private var methodChannel: MethodChannel? = null

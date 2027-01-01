@@ -1,4 +1,4 @@
-package com.neo.neo_downloader_2
+package com.neo.ndm
 
 import android.content.BroadcastReceiver
 import android.content.Context

@@ -1,4 +1,4 @@
-package com.neo.neo_downloader_2
+package com.neo.ndm
 
 import android.content.Context
 import android.webkit.CookieManager
