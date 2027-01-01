@@ -1795,6 +1795,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                         if (_activeTab.url.isEmpty) {
                           widget.onReturnHome();
                         } else {
+                          _nativeWebCh = null;
                           setState(() {
                             _activeTab.url = '';
                             _activeTab.title = 'NDM Browser Home';
