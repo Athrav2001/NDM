@@ -1,13 +1,16 @@
 #include "ndm_hls.hpp"
 
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <cctype>
 #include <filesystem>
+#include <limits>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
+#include <thread>
 
 namespace ndm {
 namespace {
@@ -91,25 +94,38 @@ HLSResponseInfo HLSResponseInfo::parse(HttpResponseInfo response, const std::str
         const auto fields = split_tabs(line);
         if (fields.empty()) continue;
         if (fields[0] == "TYPE") {
-            if (fields.size() > 1 && fields[1] == "MASTER") throw std::runtime_error("master HLS playlists must be resolved to a media playlist first");
+            if (fields.size() > 1 && fields[1] == "MASTER") result.master = true;
             if (fields.size() > 3) result.encrypted = fields[3] == "1";
             if (fields.size() > 2) {
                 try { result.duration = std::stod(fields[2]); } catch (...) { result.duration.reset(); }
             }
+        } else if (fields[0] == "SEQ" && fields.size() > 1) {
+            std::from_chars(fields[1].data(), fields[1].data() + fields[1].size(), result.media_sequence);
+        } else if (fields[0] == "VARIANT" && fields.size() > 4) {
+            Variant variant;
+            variant.resolution = fields[1];
+            std::from_chars(fields[2].data(), fields[2].data() + fields[2].size(), variant.bandwidth);
+            variant.codecs = fields[3];
+            variant.link = fields[4];
+            result.variants.push_back(std::move(variant));
         } else if (fields[0] == "INIT" && fields.size() > 1) {
             result.init_segment_uri = fields[1];
         } else if (fields[0] == "SEG" && fields.size() > 1) {
             MediaSegment segment;
-            segment.segment_index = ++index;
+            segment.segment_index = result.media_sequence + index++;
             segment.link = fields[1];
             result.segments.push_back(std::move(segment));
         }
+    }
+    if (result.master) {
+        if (result.variants.empty()) throw std::runtime_error("HLS master playlist has no media variants");
+        return result;
     }
     if (result.segments.empty()) throw std::runtime_error("HLS playlist has no media segments");
     if (result.encrypted) throw std::runtime_error("encrypted HLS playlists are not supported");
     if (result.init_segment_uri) {
         MediaSegment init;
-        init.segment_index = 0;
+        init.segment_index = result.media_sequence > 0 ? result.media_sequence - 1 : 0;
         init.link = *result.init_segment_uri;
         result.segments.insert(result.segments.begin(), std::move(init));
     }
@@ -178,9 +194,9 @@ void HLSDownloadJob::actual_boot() { hls_item_->validate_item(); }
 void HLSDownloadJob::initialize_destination() {
     if (!destination_) throw std::logic_error("HLS destination is not initialized");
 }
-std::string HLSDownloadJob::fetch_manifest() {
+std::string HLSDownloadJob::fetch_manifest(const std::string& url) {
     HttpCredentials credentials;
-    credentials.link = hls_item_->url;
+    credentials.link = url;
     credentials.headers = hls_item_->request_headers;
     credentials.username = hls_item_->user;
     credentials.password = hls_item_->pass;
@@ -213,12 +229,26 @@ void HLSDownloadJob::resume() {
             std::chrono::system_clock::now().time_since_epoch()).count();
     }
     try {
-        const auto manifest = fetch_manifest();
-        HttpResponseInfo info;
-        info.status_code = 200;
-        info.request_url = hls_item_->url;
-        info.response_headers["content-type"] = "application/vnd.apple.mpegurl";
-        auto parsed = HLSResponseInfo::parse(std::move(info), manifest);
+        auto playlist_url = hls_item_->url;
+        auto manifest = fetch_manifest(playlist_url);
+        auto parse_playlist = [&](const std::string& body, const std::string& url) {
+            HttpResponseInfo info;
+            info.status_code = 200;
+            info.request_url = url;
+            info.content_length = static_cast<int64_t>(body.size());
+            info.response_headers["content-type"] = "application/vnd.apple.mpegurl";
+            return HLSResponseInfo::parse(std::move(info), body);
+        };
+        auto parsed = parse_playlist(manifest, playlist_url);
+        if (parsed.master) {
+            const auto best = std::max_element(parsed.variants.begin(), parsed.variants.end(),
+                [](const auto& a, const auto& b) { return a.bandwidth < b.bandwidth; });
+            if (best == parsed.variants.end()) throw std::runtime_error("HLS master playlist has no selectable variant");
+            playlist_url = best->link;
+            manifest = fetch_manifest(playlist_url);
+            parsed = parse_playlist(manifest, playlist_url);
+            if (parsed.master) throw std::runtime_error("nested HLS master playlists are not supported");
+        }
         parts_ = std::move(parsed.segments);
         hls_item_->duration = parsed.duration;
         if (!destination_->prepare_file(0)) throw std::runtime_error("could not prepare HLS segment directory");
@@ -228,26 +258,57 @@ void HLSDownloadJob::resume() {
         credentials.username = hls_item_->user;
         credentials.password = hls_item_->pass;
         credentials.user_agent = hls_item_->agent;
-        for (auto& part : parts_) {
-            if (cancel_.load()) throw std::runtime_error("download canceled");
-            if (completed_segments_.contains(part.segment_index)) {
-                const auto part_path = destination_->part_path(part.segment_index);
-                std::error_code ec;
-                const auto size = std::filesystem::file_size(part_path, ec);
-                if (!ec && size > 0 && size <= static_cast<uintmax_t>(INT64_MAX)) {
-                    part.current = static_cast<int64_t>(size);
-                    part.length = part.current;
-                    part.completed = true;
-                    part.status = PartStatus::Completed;
-                    continue;
+        std::atomic<size_t> next_part{0};
+        std::atomic<bool> failed{false};
+        std::mutex checkpoint_mutex, error_mutex;
+        std::string part_error;
+        const auto configured_workers = hls_item_->preferred_connection_count.value_or(4);
+        const auto worker_count = std::min<size_t>(parts_.size(), static_cast<size_t>(std::clamp(configured_workers, 1, 32)));
+        std::vector<std::thread> workers;
+        workers.reserve(worker_count);
+        for (size_t worker = 0; worker < worker_count; ++worker) {
+            workers.emplace_back([&, this] {
+                while (!cancel_.load() && !failed.load()) {
+                    const auto part_index = next_part.fetch_add(1);
+                    if (part_index >= parts_.size()) return;
+                    auto part = parts_[part_index];
+                    bool restored = false;
+                    {
+                        std::lock_guard<std::mutex> lock(checkpoint_mutex);
+                        const auto checkpoint = completed_segments_.find(part.segment_index);
+                        if (checkpoint != completed_segments_.end() && checkpoint->second == part.link) {
+                            std::error_code ec;
+                            const auto size = std::filesystem::file_size(destination_->part_path(part.segment_index), ec);
+                            if (!ec && size > 0 && size <= static_cast<uintmax_t>(INT64_MAX)) {
+                                part.current = static_cast<int64_t>(size);
+                                part.length = part.current;
+                                part.completed = true;
+                                part.status = PartStatus::Completed;
+                                restored = true;
+                            } else completed_segments_.erase(part.segment_index);
+                        }
+                    }
+                    if (!restored) {
+                        HLSPartDownloader downloader(part, destination_, hls_item_->url, credentials, client_);
+                        if (!downloader.download()) {
+                            failed.store(true);
+                            std::lock_guard<std::mutex> error_lock(error_mutex);
+                            if (part_error.empty()) part_error = "HLS segment download failed";
+                            return;
+                        }
+                    }
+                    {
+                        std::lock_guard<std::mutex> lock(checkpoint_mutex);
+                        parts_[part_index] = std::move(part);
+                        completed_segments_[parts_[part_index].segment_index] = parts_[part_index].link;
+                        save_state();
+                    }
                 }
-                completed_segments_.erase(part.segment_index);
-            }
-            HLSPartDownloader downloader(part, destination_, hls_item_->url, credentials, client_);
-            if (!downloader.download()) throw std::runtime_error("HLS segment download failed");
-            completed_segments_.insert(part.segment_index);
-            save_state();
+            });
         }
+        for (auto& worker : workers) if (worker.joinable()) worker.join();
+        if (failed.load()) throw std::runtime_error(part_error.empty() ? "HLS segment download failed" : part_error);
+        if (cancel_.load()) throw std::runtime_error("download canceled");
         std::vector<int64_t> ids;
         std::vector<std::string> names;
         for (const auto& part : parts_) { ids.push_back(part.segment_index); names.push_back(std::to_string(part.segment_index)); }

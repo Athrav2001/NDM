@@ -3,11 +3,13 @@
 #include "ndm_hls.hpp"
 #include "ndm_manager.hpp"
 #include "ndm_destination.hpp"
+#include "ndm_queue.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <climits>
 #include <filesystem>
 #include <fstream>
@@ -24,6 +26,7 @@
 namespace ndm {
 namespace {
 thread_local int64_t active_runtime_download_id = -1;
+thread_local int64_t active_runtime_speed_limit_bps = 0;
 std::atomic<uint64_t> request_sequence{1};
 std::mutex callback_mutex;
 ndm_manager_event_callback manager_callback = nullptr;
@@ -144,6 +147,8 @@ std::string encode_item(const IDownloadItem& item) {
             << "\",\"audio_format_id\":\"" << json_escape(http->audio_format_id.value_or(""))
             << "\",\"info_json\":\"" << json_escape(http->info_json.value_or(""))
             << "\",\"used_cookies\":" << (http->used_cookies ? "true" : "false")
+            << ",\"retry_count\":" << http->retry_count
+            << ",\"per_host_settings\":\"" << json_escape(http->per_host_settings) << "\""
             << ",\"use_ytdlp_fallback\":" << (http->use_yt_dlp_fallback ? "true" : "false");
     } else if (hls) {
         std::string header_lines;
@@ -190,6 +195,8 @@ std::shared_ptr<IDownloadItem> decode_item(const std::string& text) {
         http->audio_format_id = json.string("audio_format_id").value_or("");
         http->info_json = json.string("info_json").value_or("");
         http->used_cookies = json.boolean("used_cookies", false);
+        http->retry_count = static_cast<int32_t>(std::clamp<int64_t>(json.integer("retry_count", 0), 0, INT32_MAX));
+        http->per_host_settings = json.string("per_host_settings").value_or("");
         http->use_yt_dlp_fallback = json.boolean("use_ytdlp_fallback", false);
     }
     if (auto hls = std::dynamic_pointer_cast<HLSDownloadItem>(item)) {
@@ -219,6 +226,32 @@ std::map<std::string, std::string> parse_headers(const char* lines) {
     return out;
 }
 
+void apply_host_settings(HttpDownloadItem& item) {
+    const auto scheme = item.url.find("://");
+    if (scheme == std::string::npos || item.per_host_settings.empty()) return;
+    const auto host_start = scheme + 3;
+    const auto host_end = item.url.find_first_of("/:?#", host_start);
+    const auto host = item.url.substr(host_start, host_end == std::string::npos ? host_end : host_end - host_start);
+    std::istringstream lines(item.per_host_settings);
+    std::string line;
+    while (std::getline(lines, line)) {
+        std::istringstream fields(line);
+        std::string pattern, threads, speed, retries;
+        if (!std::getline(fields, pattern, '\t') || !std::getline(fields, threads, '\t') ||
+            !std::getline(fields, speed, '\t') || !std::getline(fields, retries, '\t')) continue;
+        if (ndm_wildcard_match(host.c_str(), pattern.c_str()) != 1) continue;
+        int32_t thread_value = 0, retry_value = 0;
+        int64_t speed_value = -1;
+        (void)std::from_chars(threads.data(), threads.data() + threads.size(), thread_value);
+        (void)std::from_chars(speed.data(), speed.data() + speed.size(), speed_value);
+        (void)std::from_chars(retries.data(), retries.data() + retries.size(), retry_value);
+        if (thread_value > 0) item.preferred_connection_count = std::clamp(thread_value, 1, 32);
+        if (speed_value >= 0) item.speed_limit = speed_value;
+        if (retry_value >= 0) item.retry_count = std::clamp(retry_value, 0, 100);
+        return;
+    }
+}
+
 std::string safe_filename(const char* name) {
     char buffer[4096]{};
     if (!name || ndm_sanitize_filename(name, buffer, sizeof(buffer)) != 0 || buffer[0] == '\0')
@@ -237,7 +270,14 @@ protected:
         if (ec) throw std::runtime_error("cannot create HTTP temporary directory");
         const auto path = staging_dir_ / (std::to_string(sequence) + ".body");
         std::ostringstream headers;
-        for (const auto& [key, value] : request.headers) headers << key << ": " << value << '\n';
+        int64_t download_id = active_runtime_download_id;
+        int64_t speed_limit = active_runtime_speed_limit_bps;
+        for (const auto& [key, value] : request.headers) {
+            if (key == "X-NDM-Download-Id") { std::from_chars(value.data(), value.data() + value.size(), download_id); continue; }
+            if (key == "X-NDM-Speed-Limit") { std::from_chars(value.data(), value.data() + value.size(), speed_limit); continue; }
+            headers << key << ": " << value << '\n';
+        }
+        if (!request.get_body) headers << "X-NDM-Request-Method: HEAD\n";
         int64_t range_start = -1, range_end = -1;
         const auto range = request.headers.find("Range");
         if (range != request.headers.end()) {
@@ -250,8 +290,8 @@ protected:
         }
         int32_t status = 0;
         int64_t written = 0;
-        const int32_t result = ndm_http_get_to_file(active_runtime_download_id >= 0 ? active_runtime_download_id : static_cast<int64_t>(sequence),
-            request.url.c_str(), headers.str().c_str(), path.c_str(), range_start, range_end, 0, 0, &status, &written);
+        const int32_t result = ndm_http_get_to_file(download_id >= 0 ? download_id : static_cast<int64_t>(sequence),
+            request.url.c_str(), headers.str().c_str(), path.c_str(), range_start, range_end, speed_limit, 0, &status, &written);
         if (result != 0) throw std::runtime_error("native HTTP transport failed: " + std::to_string(result));
         struct Body {
             explicit Body(std::filesystem::path value) : path(std::move(value)), stream(path, std::ios::binary) {}
@@ -265,8 +305,13 @@ protected:
         info.status_code = status;
         info.request_url = request.url;
         info.content_length = written;
+        info.partial = status == 206;
         info.total_length = written;
         info.request_headers = request.headers;
+        if (!request.get_body) {
+            std::filesystem::remove(path, ec);
+            return {std::move(info), {}, written};
+        }
         HttpSource source;
         source.read = [body](uint8_t* target, size_t size) {
             std::lock_guard<std::mutex> lock(body->mutex);
@@ -317,6 +362,29 @@ struct Runtime {
             [this](const IDownloadItem& item) { save(item); },
             [this](int64_t id) { remove_record(id); });
         listener = manager->subscribe([this](const DownloadManagerEvent& event) { on_event(event); });
+        manager->boot();
+        queues = std::make_unique<QueueManager>(
+            [this](int64_t id) { (void)start_worker(id); },
+            [this](int64_t id) { if (manager) (void)manager->pause(id); ndm_http_cancel(id); },
+            [](const QueueEvent& event) {
+                if (event.type == QueueEventType::BecameEmpty) ndm_dispatch_completion_event(2, event.queue_id);
+                else if (event.type == QueueEventType::EndTimeReached && event.was_active)
+                    ndm_dispatch_completion_event(3, event.queue_id);
+            });
+        queues->boot();
+        main_queue = queues->main_queue();
+        if (main_queue) { main_queue->set_max_concurrent(2); main_queue->start(); }
+        scheduler_thread = std::thread([this] {
+            std::unique_lock<std::mutex> lock(schedule_mutex);
+            while (!stopping.load()) {
+                if (schedule_cv.wait_for(lock, std::chrono::seconds(1), [this] { return stopping.load(); })) break;
+                auto queue = main_queue;
+                lock.unlock();
+                if (queue) queue->check_schedule(std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count());
+                lock.lock();
+            }
+        });
         ndm_http_set_progress_callback(&Runtime::http_progress, this);
     }
     ~Runtime() {
@@ -326,6 +394,9 @@ struct Runtime {
     void shutdown() {
         bool expected = false;
         if (!stopping.compare_exchange_strong(expected, true)) return;
+        schedule_cv.notify_all();
+        if (scheduler_thread.joinable()) scheduler_thread.join();
+        if (main_queue) main_queue->stop();
         ndm_http_set_progress_callback(nullptr, nullptr);
         std::vector<int64_t> ids;
         {
@@ -356,23 +427,16 @@ struct Runtime {
         std::filesystem::remove(hls_checkpoint_path(id), ec);
     }
     std::filesystem::path hls_checkpoint_path(int64_t id) const {
-        return storage / "hls_checkpoints" / (std::to_string(id) + ".json");
+        return storage / "hls_checkpoints" / (std::to_string(id) + ".checkpoint");
     }
-    std::set<int64_t> load_hls_checkpoint(int64_t id) const {
+    std::map<int64_t, std::string> load_hls_checkpoint(int64_t id) const {
         std::ifstream file(hls_checkpoint_path(id), std::ios::binary);
-        std::ostringstream text;
-        text << file.rdbuf();
-        const auto encoded = text.str();
-        const auto open = encoded.find('[');
-        const auto close = encoded.find(']', open == std::string::npos ? 0 : open + 1);
-        if (open == std::string::npos || close == std::string::npos) return {};
-        std::set<int64_t> result;
-        std::istringstream values(encoded.substr(open + 1, close - open - 1));
-        std::string value;
-        while (std::getline(values, value, ',')) {
+        std::map<int64_t, std::string> result;
+        std::string id_line, url;
+        while (std::getline(file, id_line) && std::getline(file, url)) {
             int64_t segment = -1;
-            const auto parsed = std::from_chars(value.data(), value.data() + value.size(), segment);
-            if (parsed.ec == std::errc{} && segment >= 0) result.insert(segment);
+            const auto parsed = std::from_chars(id_line.data(), id_line.data() + id_line.size(), segment);
+            if (parsed.ec == std::errc{} && segment >= 0 && !url.empty()) result[segment] = std::move(url);
         }
         return result;
     }
@@ -382,15 +446,10 @@ struct Runtime {
         std::filesystem::create_directories(path.parent_path(), ec);
         if (ec) throw std::runtime_error("cannot create HLS checkpoint directory");
         std::ostringstream out;
-        out << "{\"completed\":[";
-        bool first = true;
         for (const auto& part : parts) {
             if (!part.completed) continue;
-            if (!first) out << ',';
-            first = false;
-            out << part.segment_index;
+            out << part.segment_index << '\n' << part.link << '\n';
         }
-        out << "]}";
         const auto encoded = out.str();
         if (ndm_atomic_write_file(path.c_str(), reinterpret_cast<const uint8_t*>(encoded.data()), encoded.size()) != 0)
             throw std::runtime_error("could not persist HLS segment checkpoint");
@@ -430,6 +489,8 @@ struct Runtime {
         case DownloadManagerEventType::JobRemoved: emit(7, event.item); break;
         default: break;
         }
+        if (main_queue && (event.type == DownloadManagerEventType::JobCompleted ||
+            event.type == DownloadManagerEventType::JobFailed)) main_queue->on_finished(event.item->id);
     }
     static void http_progress(int64_t id, int64_t received, int64_t total, void* user_data) {
         auto* self = static_cast<Runtime*>(user_data);
@@ -449,12 +510,14 @@ struct Runtime {
     }
     void run(int64_t id) {
         active_runtime_download_id = id;
+        active_runtime_speed_limit_bps = manager->job(id)->item()->speed_limit;
         manager->resume(id);
         active_runtime_download_id = -1;
+        active_runtime_speed_limit_bps = 0;
         std::lock_guard<std::mutex> lock(workers_mutex);
         running.erase(id);
     }
-    bool start(int64_t id) {
+    bool start_worker(int64_t id) {
         if (stopping.load()) return false;
         const auto job = manager->job(id);
         if (!job || job->item()->status == DownloadStatus::Completed) return false;
@@ -464,6 +527,29 @@ struct Runtime {
         running.insert(id);
         workers.emplace_back([this, id] { run(id); });
         return true;
+    }
+    bool start(int64_t id) {
+        if (stopping.load() || !manager || !manager->job(id) || !main_queue) return false;
+        return main_queue->add(id);
+    }
+    void configure_queue(int32_t max_concurrent, bool start_enabled, bool end_enabled,
+        int32_t days_mask, int32_t start_hour, int32_t start_minute, int32_t end_hour, int32_t end_minute) {
+        if (!main_queue) return;
+        main_queue->set_max_concurrent(max_concurrent);
+        main_queue->configure_schedule(start_enabled, end_enabled, days_mask,
+            start_hour, start_minute, end_hour, end_minute);
+    }
+    bool set_queue_running(bool running_state) {
+        if (!main_queue) return false;
+        if (running_state) main_queue->start(); else main_queue->stop();
+        return true;
+    }
+    bool pause_item(int64_t id) {
+        if (!manager) return false;
+        if (main_queue && main_queue->remove(id)) { ndm_http_cancel(id); return true; }
+        const bool paused = manager->pause(id);
+        ndm_http_cancel(id);
+        return paused;
     }
     bool recover() {
         manager->boot();
@@ -479,11 +565,16 @@ struct Runtime {
     std::shared_ptr<RuntimeHttpClient> client;
     DownloaderRegistry registry;
     std::unique_ptr<DownloadManager> manager;
+    std::unique_ptr<QueueManager> queues;
+    std::shared_ptr<DownloadQueue> main_queue;
     uint64_t listener = 0;
     std::atomic_bool stopping{false};
     std::mutex workers_mutex;
     std::set<int64_t> running;
     std::vector<std::thread> workers;
+    std::mutex schedule_mutex;
+    std::condition_variable schedule_cv;
+    std::thread scheduler_thread;
 };
 
 std::mutex runtime_mutex;
@@ -550,7 +641,8 @@ NDM_API void ndm_manager_shutdown(void) {
     if (instance) instance->shutdown();
 }
 NDM_API int64_t ndm_manager_add_http(const char* url, const char* page, const char* folder, const char* name,
-    const char* headers_lines, const char* username, const char* password, const char* user_agent) {
+    const char* headers_lines, const char* username, const char* password, const char* user_agent,
+    int32_t thread_count, int64_t speed_limit_bps, int32_t retry_count, const char* per_host_settings) {
     if (!url || !folder || !name) return -1;
     try {
         auto item = std::make_shared<ndm::HttpDownloadItem>();
@@ -559,6 +651,11 @@ NDM_API int64_t ndm_manager_add_http(const char* url, const char* page, const ch
         if (username && *username) item->user = username;
         if (password && *password) item->pass = password;
         if (user_agent && *user_agent) item->agent = user_agent;
+        if (thread_count > 0) item->preferred_connection_count = std::clamp(thread_count, 1, 32);
+        item->speed_limit = std::max<int64_t>(0, speed_limit_bps);
+        item->retry_count = std::clamp(retry_count, 0, 100);
+        item->per_host_settings = per_host_settings ? per_host_settings : "";
+        ndm::apply_host_settings(*item);
         return ndm::add_item(std::move(item));
     } catch (...) { return -1; }
 }
@@ -578,15 +675,29 @@ NDM_API int64_t ndm_manager_add_hls(const char* url, const char* page, const cha
 }
 NDM_API int32_t ndm_manager_start(int64_t id) { try { auto r = ndm::runtime(); return r && r->start(id) ? 1 : 0; } catch (...) { return 0; } }
 NDM_API int32_t ndm_manager_resume(int64_t id) { return ndm_manager_start(id); }
-NDM_API int32_t ndm_manager_pause(int64_t id) {
-    try { auto r = ndm::runtime(); if (!r || !r->manager->pause(id)) return 0; ndm_http_cancel(id); return 1; } catch (...) { return 0; }
+NDM_API int32_t ndm_manager_queue_set_running(int32_t running) {
+    try { auto instance = ndm::runtime(); return instance && instance->set_queue_running(running != 0) ? 1 : 0; }
+    catch (...) { return 0; }
 }
-NDM_API int32_t ndm_manager_cancel(int64_t id) { return ndm_manager_pause(id); }
+NDM_API int32_t ndm_manager_queue_configure(int32_t max_concurrent, int32_t start_enabled,
+    int32_t end_enabled, int32_t days_mask, int32_t start_hour, int32_t start_minute,
+    int32_t end_hour, int32_t end_minute) {
+    try {
+        auto instance = ndm::runtime();
+        if (!instance) return 0;
+        instance->configure_queue(max_concurrent, start_enabled != 0, end_enabled != 0,
+            days_mask, start_hour, start_minute, end_hour, end_minute);
+        return 1;
+    } catch (...) { return 0; }
+}
+NDM_API int32_t ndm_manager_pause(int64_t id) {
+    try { auto r = ndm::runtime(); return r && r->pause_item(id) ? 1 : 0; } catch (...) { return 0; }
+}
+NDM_API int32_t ndm_manager_cancel(int64_t id) { return ndm_manager_remove(id, 1); }
 NDM_API int32_t ndm_manager_remove(int64_t id, int32_t remove_output) {
     try {
         auto r = ndm::runtime(); if (!r) return 0;
-        (void)r->manager->pause(id);
-        ndm_http_cancel(id);
+        (void)r->pause_item(id);
         return r->manager->delete_download(id, remove_output != 0) ? 1 : 0;
     } catch (...) { return 0; }
 }

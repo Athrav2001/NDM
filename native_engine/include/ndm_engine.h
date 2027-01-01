@@ -466,7 +466,9 @@ NDM_API int32_t ndm_manager_has_recoverable_records(const char* storage_dir);
 NDM_API void ndm_manager_shutdown(void);
 NDM_API int64_t ndm_manager_add_http(const char* url, const char* page,
     const char* folder, const char* name, const char* headers_lines,
-    const char* username, const char* password, const char* user_agent);
+    const char* username, const char* password, const char* user_agent,
+    int32_t thread_count, int64_t speed_limit_bps, int32_t retry_count,
+    const char* per_host_settings);
 NDM_API int64_t ndm_manager_add_hls(const char* url, const char* page,
     const char* folder, const char* name, const char* headers_lines,
     const char* username, const char* password, const char* user_agent,
@@ -474,6 +476,10 @@ NDM_API int64_t ndm_manager_add_hls(const char* url, const char* page,
 NDM_API int32_t ndm_manager_start(int64_t id);
 NDM_API int32_t ndm_manager_pause(int64_t id);
 NDM_API int32_t ndm_manager_resume(int64_t id);
+NDM_API int32_t ndm_manager_queue_set_running(int32_t running);
+NDM_API int32_t ndm_manager_queue_configure(int32_t max_concurrent, int32_t start_enabled,
+    int32_t end_enabled, int32_t days_mask, int32_t start_hour, int32_t start_minute,
+    int32_t end_hour, int32_t end_minute);
 NDM_API int32_t ndm_manager_cancel(int64_t id);
 NDM_API int32_t ndm_manager_remove(int64_t id, int32_t remove_output);
 NDM_API int64_t ndm_manager_get_items_json(char* out_json, size_t capacity);

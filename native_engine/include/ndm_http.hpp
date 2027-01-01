@@ -74,6 +74,8 @@ struct HttpCredentials {
     std::string link;
     std::map<std::string, std::string> headers;
     std::optional<std::string> username, password, user_agent;
+    int64_t download_id = -1;
+    int64_t speed_limit_bps = 0;
 };
 
 class UserAgent {

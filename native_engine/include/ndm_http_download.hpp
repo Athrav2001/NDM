@@ -2,6 +2,7 @@
 
 #include "ndm_download_item.hpp"
 #include "ndm_http.hpp"
+#include "ndm_parts.hpp"
 
 #include <filesystem>
 #include <map>
@@ -55,6 +56,8 @@ struct HttpDownloadItem final : IDownloadItem, IHttpDownloadCredentials {
     std::optional<std::string> user, pass, agent, paired_audio, audio_ext, format_id, audio_format_id, info_json;
     std::map<std::string, std::string> request_headers, paired_audio_headers;
     bool used_cookies = false, use_yt_dlp_fallback = false;
+    int32_t retry_count = 0;
+    std::string per_host_settings;
     std::optional<std::string> server_etag;
     const std::string& link() const noexcept override { return url; }
     const std::optional<std::string>& download_page() const noexcept override { return page; }
@@ -116,6 +119,10 @@ private:
     std::shared_ptr<DownloadDestination> destination_;
     SaveState save_;
     std::atomic_bool cancel_{false};
+    std::atomic<int64_t> ranged_downloaded_{0};
+    std::atomic_bool ranged_mode_{false};
+    mutable std::mutex parts_mutex_;
+    std::vector<RangedPart> ranged_parts_;
 };
 
 class HttpDownloader {

@@ -284,6 +284,14 @@ class NdmStorage {
   static int get globalSpeedLimitKb => getDoubleSetting('ndm_speed_limit', 0).round();
   static int get maxConcurrentDownloads => getDoubleSetting('ndm_max_conc', 3).round();
   static int get maxDownloadRetries => getDoubleSetting('ndm_max_retries', 5).round();
+  static String get perHostSettingsRaw => getStringSetting('ndm_per_host_settings', '');
+  static bool get queueScheduleStartEnabled => getBoolSetting('ndm_queue_start_enabled', false);
+  static bool get queueScheduleEndEnabled => getBoolSetting('ndm_queue_end_enabled', false);
+  static int get queueScheduleDaysMask => getDoubleSetting('ndm_queue_days_mask', 127).round();
+  static int get queueScheduleStartHour => getDoubleSetting('ndm_queue_start_hour', 2).round();
+  static int get queueScheduleStartMinute => getDoubleSetting('ndm_queue_start_minute', 30).round();
+  static int get queueScheduleEndHour => getDoubleSetting('ndm_queue_end_hour', 7).round();
+  static int get queueScheduleEndMinute => getDoubleSetting('ndm_queue_end_minute', 30).round();
   static bool get dynamicPartSplitting => getBoolSetting('ndm_dyn_parts', true);
   static bool get adBlockAutoUpdate => getBoolSetting('ndm_adblock_auto', true);
   static bool get ignoreSslCertificates => getBoolSetting('ndm_ignore_ssl', false);

@@ -4,6 +4,7 @@
 #include "ndm_parts.hpp"
 
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -40,10 +41,14 @@ struct HLSDownloadJobExtraConfig final : DownloadJobExtraConfig {
 };
 
 struct HLSResponseInfo final : IResponseInfo {
+    struct Variant { int64_t bandwidth = 0; std::string resolution, codecs, link; };
     HttpResponseInfo http_response;
     std::vector<MediaSegment> segments;
+    std::vector<Variant> variants;
     std::optional<std::string> init_segment_uri;
     std::optional<double> duration;
+    int64_t media_sequence = 0;
+    bool master = false;
     bool encrypted = false;
     bool is_successful() const noexcept override { return http_response.is_successful(); }
     bool requires_auth() const noexcept override { return http_response.requires_auth(); }
@@ -96,15 +101,15 @@ public:
         std::shared_ptr<DownloadJobExtraConfig> extra = {}) override;
     void extra_configs_received(const DownloadJobExtraConfig& config) override;
     const std::vector<MediaSegment>& parts() const noexcept { return parts_; }
-    void restore_completed_segments(std::set<int64_t> segment_ids) { completed_segments_ = std::move(segment_ids); }
+    void restore_completed_segments(std::map<int64_t, std::string> segment_urls) { completed_segments_ = std::move(segment_urls); }
 private:
-    std::string fetch_manifest();
+    std::string fetch_manifest(const std::string& url);
     std::shared_ptr<HLSDownloadItem> hls_item_;
     std::shared_ptr<HttpDownloaderClient> client_;
     std::shared_ptr<SegmentedDownloadDestination> destination_;
     std::function<void(const HLSDownloadItem&, const std::vector<MediaSegment>&)> save_;
     std::vector<MediaSegment> parts_;
-    std::set<int64_t> completed_segments_;
+    std::map<int64_t, std::string> completed_segments_;
     std::atomic_bool cancel_{false};
 };
 

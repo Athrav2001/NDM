@@ -54,6 +54,9 @@ class MainActivity : FlutterActivity() {
                     methodChannel?.invokeMethod("onNotificationStopAll", null)
                     DownloadForegroundService.stop(this@MainActivity)
                 }
+                DownloadForegroundService.ACTION_RESUME_ALL_BROADCAST -> {
+                    methodChannel?.invokeMethod("onNotificationResumeAll", null)
+                }
             }
         }
     }
@@ -117,6 +120,7 @@ class MainActivity : FlutterActivity() {
             val filter = IntentFilter().apply {
                 addAction(DownloadForegroundService.ACTION_PAUSE_ALL_BROADCAST)
                 addAction(DownloadForegroundService.ACTION_STOP_ALL_BROADCAST)
+                addAction(DownloadForegroundService.ACTION_RESUME_ALL_BROADCAST)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 registerReceiver(notifActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -137,6 +141,10 @@ class MainActivity : FlutterActivity() {
                     val u = initialSharedUrl
                     initialSharedUrl = null
                     result.success(u)
+                }
+                "getCookiesForUrl" -> {
+                    val url = call.argument<String>("url").orEmpty()
+                    result.success(if (url.startsWith("http://") || url.startsWith("https://")) CookieManager.getInstance().getCookie(url).orEmpty() else "")
                 }
                 "isBrowserLauncherIntent" -> {
                     result.success(initialBrowserLaunch)

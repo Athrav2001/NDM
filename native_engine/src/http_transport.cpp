@@ -166,6 +166,7 @@ NDM_API int32_t ndm_http_get_to_file(
     const jmethodID set_follow = env->GetMethodID(http_class, "setInstanceFollowRedirects", "(Z)V");
     const jmethodID set_connect_timeout = env->GetMethodID(http_class, "setConnectTimeout", "(I)V");
     const jmethodID set_read_timeout = env->GetMethodID(http_class, "setReadTimeout", "(I)V");
+    const jmethodID set_method = env->GetMethodID(http_class, "setRequestMethod", "(Ljava/lang/String;)V");
     const jmethodID set_header = env->GetMethodID(
         http_class, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
     const jmethodID get_response = env->GetMethodID(http_class, "getResponseCode", "()I");
@@ -173,7 +174,7 @@ NDM_API int32_t ndm_http_get_to_file(
     const jmethodID get_input = env->GetMethodID(http_class, "getInputStream", "()Ljava/io/InputStream;");
     const jmethodID get_error = env->GetMethodID(http_class, "getErrorStream", "()Ljava/io/InputStream;");
     const jmethodID disconnect = env->GetMethodID(http_class, "disconnect", "()V");
-    if (!set_follow || !set_connect_timeout || !set_read_timeout || !set_header ||
+    if (!set_follow || !set_connect_timeout || !set_read_timeout || !set_method || !set_header ||
         !get_response || !get_input || !get_error || !disconnect || !get_content_length || has_exception(env)) {
         env->DeleteLocalRef(http_class);
         env->DeleteLocalRef(connection);
@@ -190,17 +191,25 @@ NDM_API int32_t ndm_http_get_to_file(
 
     std::istringstream headers(headers_lines ? headers_lines : "");
     std::string line;
+    bool head_request = false;
     while (std::getline(headers, line)) {
         const auto colon = line.find(':');
         if (colon == std::string::npos || colon == 0) continue;
         const std::string key = line.substr(0, colon);
         const std::string value = line.substr(colon + 1);
+        if (key == "X-NDM-Request-Method" && value == " HEAD") { head_request = true; continue; }
         jstring jkey = to_java_string(env, key);
         jstring jvalue = to_java_string(env, value);
         env->CallVoidMethod(connection, set_header, jkey, jvalue);
         env->DeleteLocalRef(jvalue);
         env->DeleteLocalRef(jkey);
         if (has_exception(env)) break;
+    }
+
+    if (head_request && !env->ExceptionCheck()) {
+        jstring method = to_java_string(env, "HEAD");
+        env->CallVoidMethod(connection, set_method, method);
+        env->DeleteLocalRef(method);
     }
 
     if (range_start >= 0 && !env->ExceptionCheck()) {
@@ -245,6 +254,18 @@ NDM_API int32_t ndm_http_get_to_file(
         env->DeleteLocalRef(url_class);
         clear_task();
         return -9;
+    }
+
+    if (head_request) {
+        if (bytes_written) *bytes_written = expected_length;
+        env->CallVoidMethod(connection, disconnect);
+        env->DeleteLocalRef(http_class);
+        env->DeleteLocalRef(connection);
+        env->DeleteLocalRef(url_object);
+        env->DeleteLocalRef(jurl);
+        env->DeleteLocalRef(url_class);
+        clear_task();
+        return 0;
     }
 
     jobject input = status >= 400

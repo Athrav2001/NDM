@@ -3,6 +3,9 @@ package com.neo.ndm
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.arthenica.ffmpegkit.ReturnCode
 import java.util.concurrent.Executors
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 object FfmpegBridge {
     private val executor = Executors.newSingleThreadExecutor()
@@ -36,6 +39,21 @@ object FfmpegBridge {
             } catch (_: Exception) {
                 onComplete(false)
             }
+        }
+    }
+
+    fun remuxToMp4Blocking(inputPath: String, outputPath: String, timeoutMinutes: Long): Boolean {
+        val done = CountDownLatch(1)
+        val succeeded = AtomicBoolean(false)
+        remuxToMp4Async(inputPath, outputPath, timeoutMinutes) {
+            succeeded.set(it)
+            done.countDown()
+        }
+        return try {
+            done.await(timeoutMinutes.coerceAtLeast(1L) * 60L + 10L, TimeUnit.SECONDS) && succeeded.get()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         }
     }
 

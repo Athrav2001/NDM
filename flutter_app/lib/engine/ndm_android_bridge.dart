@@ -14,6 +14,7 @@ class NdmAndroidBridge {
     void Function()? onHomeLaunch,
     void Function()? onNotificationPauseAll,
     void Function()? onNotificationStopAll,
+    void Function()? onNotificationResumeAll,
   }) {
     _ch.setMethodCallHandler((call) async {
       switch (call.method) {
@@ -35,6 +36,9 @@ class NdmAndroidBridge {
         case 'onNotificationStopAll':
           onNotificationStopAll?.call();
           break;
+        case 'onNotificationResumeAll':
+          onNotificationResumeAll?.call();
+          break;
         case 'onYtDlpProgress':
           final data = Map<String, dynamic>.from(call.arguments as Map);
           final processId = data['processId'] as String?;
@@ -55,6 +59,14 @@ class NdmAndroidBridge {
       return await _ch.invokeMethod<String>('getInitialSharedUrl');
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<String> getCookiesForUrl(String url) async {
+    try {
+      return await _ch.invokeMethod<String>('getCookiesForUrl', {'url': url}) ?? '';
+    } catch (_) {
+      return '';
     }
   }
 

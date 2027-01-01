@@ -14,6 +14,9 @@ import android.os.Looper
 import org.json.JSONArray
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class DownloadForegroundService : Service() {
     private val nativeEngine = NativeEngineBridge()
@@ -26,6 +29,10 @@ class DownloadForegroundService : Service() {
         const val ACTION_RECOVER = "com.neo.ndm.ACTION_RECOVER"
         const val ACTION_PAUSE_ALL_BROADCAST = "com.neo.ndm.ACTION_PAUSE_ALL_BROADCAST"
         const val ACTION_STOP_ALL_BROADCAST = "com.neo.ndm.ACTION_STOP_ALL_BROADCAST"
+        const val ACTION_RESUME_ALL_BROADCAST = "com.neo.ndm.ACTION_RESUME_ALL_BROADCAST"
+        const val ACTION_ITEM_PAUSE = "com.neo.ndm.ACTION_ITEM_PAUSE"
+        const val ACTION_ITEM_RESUME = "com.neo.ndm.ACTION_ITEM_RESUME"
+        const val ACTION_ITEM_CANCEL = "com.neo.ndm.ACTION_ITEM_CANCEL"
 
         const val EXTRA_ACTIVE_COUNT = "activeCount"
         const val EXTRA_PENDING_COUNT = "pendingCount"
@@ -122,8 +129,61 @@ class DownloadForegroundService : Service() {
                 .setAutoCancel(kind in setOf(5, 6))
             if (kind == 4 && total > 0) builder.setProgress(100, percent, false)
             else if (kind in setOf(1, 3, 4)) builder.setProgress(100, 0, true)
+            val action = when (kind) {
+                2 -> ACTION_ITEM_RESUME
+                5, 6, 7 -> null
+                else -> ACTION_ITEM_PAUSE
+            }
+            if (action != null) {
+                val actionIntent = Intent(this, DownloadForegroundService::class.java).apply {
+                    this.action = action
+                    putExtra("downloadId", id)
+                }
+                val pending = PendingIntent.getService(this, 3000 + (id % 100000).toInt(), actionIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                builder.addAction(android.R.drawable.ic_media_pause, if (action == ACTION_ITEM_PAUSE) "Pause" else "Resume", pending)
+            }
+            if (kind !in setOf(5, 6, 7)) {
+                val cancelIntent = Intent(this, DownloadForegroundService::class.java).apply {
+                    action = ACTION_ITEM_CANCEL
+                    putExtra("downloadId", id)
+                }
+                val pending = PendingIntent.getService(this, 4000 + (id % 100000).toInt(), cancelIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", pending)
+            }
             (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(notificationId, builder.build())
             refreshAggregateNotification()
+        }
+    }
+
+    @Suppress("unused")
+    fun onNativeRemuxToMp4(inputPath: String, outputPath: String, timeoutMinutes: Long): Boolean =
+        FfmpegBridge.remuxToMp4Blocking(inputPath, outputPath, timeoutMinutes)
+
+    @Suppress("unused")
+    fun onNativeYtDlpFallback(
+        pageUrl: String,
+        outputPath: String,
+        userAgent: String,
+        headersRaw: String,
+        formatId: String,
+        infoJsonPath: String,
+        preferCookies: Boolean,
+        processId: String,
+    ): Boolean {
+        val done = CountDownLatch(1)
+        val succeeded = AtomicBoolean(false)
+        YtDlpBridge.downloadToFileAsync(
+            this, pageUrl, outputPath, userAgent, headersRaw, formatId, infoJsonPath,
+            preferCookies, processId, { _, _ -> },
+            { succeeded.set(true); done.countDown() }, { done.countDown() },
+        )
+        return try {
+            done.await(20, TimeUnit.MINUTES) && succeeded.get()
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            false
         }
     }
 
@@ -183,6 +243,16 @@ class DownloadForegroundService : Service() {
             ACTION_STOP -> {
                 if (!stopIfIdle(startId, shutDownRuntime = true)) refreshAggregateNotification()
                 return START_NOT_STICKY
+            }
+            ACTION_ITEM_PAUSE, ACTION_ITEM_RESUME, ACTION_ITEM_CANCEL -> {
+                initializeNativeRuntime()
+                val id = intent.getLongExtra("downloadId", -1L)
+                when (intent.action) {
+                    ACTION_ITEM_PAUSE -> nativeEngine.managerPause(id)
+                    ACTION_ITEM_RESUME -> nativeEngine.managerResume(id)
+                    ACTION_ITEM_CANCEL -> nativeEngine.managerCancel(id)
+                }
+                refreshAggregateNotification()
             }
             ACTION_UPDATE -> {
                 initializeNativeRuntime()
@@ -269,6 +339,9 @@ class DownloadForegroundService : Service() {
                 .setProgress(100, progress, progress == 0)
                 .addAction(android.R.drawable.ic_media_pause, "Pause All", pausePi)
                 .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPi)
+                .addAction(android.R.drawable.ic_media_play, "Resume All", PendingIntent.getBroadcast(
+                    this, 3, Intent(ACTION_RESUME_ALL_BROADCAST).setPackage(packageName),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE))
                 .build()
         }
 }

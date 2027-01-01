@@ -182,7 +182,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         );
       },
     );
-    _manager.attachItems(_downloads);
+    unawaited(_manager.attachItems(_downloads));
     for (final d in _downloads) {
       if (d.id >= _nextId) _nextId = d.id + 1;
     }
@@ -208,7 +208,8 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         _openAddSheet(initialUrl: url);
       },
       onNotificationPauseAll: _pauseAll,
-      onNotificationStopAll: _pauseAll,
+      onNotificationStopAll: _cancelAll,
+      onNotificationResumeAll: _resumeAll,
     );
     NdmAndroidBridge.isBrowserLauncherIntent().then((openBrowser) {
       if (openBrowser && mounted) setState(() => _tab = 1);
@@ -252,6 +253,17 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       }
     });
     NdmStorage.saveDownloads(_downloads);
+  }
+
+  void _cancelAll() {
+    _manager.cancelAll();
+    if (mounted) setState(() {});
+    NdmStorage.saveDownloads(_downloads);
+  }
+
+  void _resumeAll() {
+    _manager.resumeAll();
+    if (mounted) setState(() {});
   }
 
   void _openAddMenu() {

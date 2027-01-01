@@ -50,6 +50,17 @@ void DownloadQueue::set_max_concurrent(int32_t value) {
     for (auto id : stops) if (stop_item_) stop_item_(id);
     for (auto id : starts) if (start_item_) start_item_(id);
 }
+void DownloadQueue::configure_schedule(bool start_enabled, bool end_enabled, int32_t days_mask,
+    int32_t start_hour, int32_t start_minute, int32_t end_hour, int32_t end_minute) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    model_.start_enabled = start_enabled;
+    model_.end_enabled = end_enabled;
+    model_.days_mask = days_mask & 0x7f;
+    model_.start_hour = std::clamp(start_hour, 0, 23);
+    model_.start_minute = std::clamp(start_minute, 0, 59);
+    model_.end_hour = std::clamp(end_hour, 0, 23);
+    model_.end_minute = std::clamp(end_minute, 0, 59);
+}
 void DownloadQueue::start() {
     std::vector<int64_t> starts;
     {

@@ -86,6 +86,8 @@ HttpRequest HttpDownloaderClient::make_request(const HttpCredentials& credential
     if (credentials.username && !credentials.username->empty() && credentials.password && !credentials.password->empty())
         request.headers["Authorization"] = "Basic " + base64(*credentials.username + ":" + *credentials.password);
     if (credentials.user_agent) request.headers["User-Agent"] = *credentials.user_agent;
+    if (credentials.download_id >= 0) request.headers["X-NDM-Download-Id"] = std::to_string(credentials.download_id);
+    if (credentials.speed_limit_bps > 0) request.headers["X-NDM-Speed-Limit"] = std::to_string(credentials.speed_limit_bps);
     if (start) { const auto [key, value] = range_header(*start, end); request.headers[key] = value; }
     return request;
 }

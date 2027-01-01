@@ -128,16 +128,25 @@ class NdmDownloadManager {
   bool isRunning(int id) => _tasks.containsKey(id) || _nativeActive.contains(id);
   int get activeCount => _tasks.length + _nativeActive.length;
 
-  void attachItems(List<DemoDownload> downloads) {
+  Future<void> attachItems(List<DemoDownload> downloads) async {
     _itemsById.addEntries(downloads.map((item) => MapEntry(item.id, item)));
     if (!NdmFfi.isLoaded) return;
+    NdmFfi.managerQueueConfigure(maxConcurrent: NdmStorage.maxConcurrentDownloads,
+      startEnabled: NdmStorage.queueScheduleStartEnabled,
+      endEnabled: NdmStorage.queueScheduleEndEnabled,
+      daysMask: NdmStorage.queueScheduleDaysMask,
+      startHour: NdmStorage.queueScheduleStartHour,
+      startMinute: NdmStorage.queueScheduleStartMinute,
+      endHour: NdmStorage.queueScheduleEndHour,
+      endMinute: NdmStorage.queueScheduleEndMinute);
+    NdmFfi.managerQueueSetRunning(true);
     final nativeItems = _readNativeItems();
     for (final item in downloads) {
       if (item.useYtDlpFallback || item.ytDlpFormatId.isNotEmpty || item.pairedAudioUrl.isNotEmpty) continue;
       final native = nativeItems.where((record) =>
           record['url'] == item.url && record['folder'] == item.folder && record['name'] == item.name).firstOrNull;
       if (native == null && (item.status == DownloadStatus.completed || item.status == DownloadStatus.failed)) continue;
-      final nativeId = native == null ? _addNativeItem(item) : (native['id'] as int? ?? -1);
+      final nativeId = native == null ? await _addNativeItem(item) : (native['id'] as int? ?? -1);
       if (nativeId >= 0) {
         _nativeIdByUiId[item.id] = nativeId;
         _uiIdByNativeId[nativeId] = item.id;
@@ -193,8 +202,12 @@ class NdmDownloadManager {
     } catch (_) { return const []; }
   }
 
-  int _addNativeItem(DemoDownload item) {
+  Future<int> _addNativeItem(DemoDownload item) async {
     final headers = StringBuffer(item.headersRaw.trim());
+    if (!RegExp(r'(?im)^Cookie\s*:',).hasMatch(item.headersRaw)) {
+      final cookies = await NdmAndroidBridge.getCookiesForUrl(item.url);
+      if (cookies.isNotEmpty) headers.writeln('\nCookie: $cookies');
+    }
     if (item.referer.trim().isNotEmpty) headers.writeln('\nReferer: ${item.referer.trim()}');
     final hls = item.kind.toLowerCase() == 'hls' || item.url.toLowerCase().contains('.m3u8');
     if (hls) {
@@ -204,7 +217,9 @@ class NdmDownloadManager {
     }
     return NdmFfi.managerAddHttp(url: item.url, page: item.ytDlpPageUrl, folder: item.folder,
       name: item.name, headers: headers.toString(), username: item.username, password: item.password,
-      userAgent: item.userAgent);
+      userAgent: item.userAgent, threadCount: item.threads.clamp(1, 32).toInt(),
+      speedLimitBps: NdmFfi.effectiveSpeedLimitBps(item.speedLimitKb, NdmStorage.globalSpeedLimitKb),
+      retryCount: NdmStorage.maxDownloadRetries, perHostSettings: NdmStorage.perHostSettingsRaw);
   }
 
   void _syncNativeStates() {
@@ -234,7 +249,17 @@ class NdmDownloadManager {
         item.progress = 1;
         item.speedLabel = 'Done';
         _nativeActive.remove(item.id);
-        if (justCompleted) onCompleted?.call(item);
+        if (justCompleted) {
+          unawaited(() async {
+            final file = File(item.fullPath);
+            final size = await file.exists() ? await file.length() : (record['length'] as int? ?? 0);
+            if (await file.exists()) {
+              await _finalizeCompleted(item, file, size);
+            } else {
+              onCompleted?.call(item);
+            }
+          }());
+        }
       } else if (status == 0) {
         changed = changed || item.status != DownloadStatus.failed;
         item.status = DownloadStatus.failed;
@@ -606,7 +631,7 @@ class NdmDownloadManager {
     if (nativeSupported) {
       var nativeId = _nativeIdByUiId[item.id];
       final isNew = nativeId == null;
-      nativeId ??= _addNativeItem(item);
+      nativeId ??= await _addNativeItem(item);
       if (nativeId < 0) {
         item.status = DownloadStatus.failed;
         item.errorDetails = 'Native download manager could not add this item.';
@@ -2043,6 +2068,36 @@ class NdmDownloadManager {
     for (final id in _tasks.keys.toList()) {
       pauseDownload(id);
     }
+  }
+
+  void resumeAll() {
+    for (final item in _itemsById.values.toList()) {
+      if (item.status == DownloadStatus.paused || item.status == DownloadStatus.queued) {
+        unawaited(startDownload(item));
+      }
+    }
+  }
+
+  void cancelAll() {
+    _pendingQueue.clear();
+    for (final item in _itemsById.values.toList()) {
+      if (item.status == DownloadStatus.completed || item.status == DownloadStatus.failed) continue;
+      final nativeId = _nativeIdByUiId[item.id];
+      if (nativeId != null) {
+        NdmFfi.managerCancel(nativeId);
+        _nativeIdByUiId.remove(item.id);
+        _uiIdByNativeId.remove(nativeId);
+        _nativeActive.remove(item.id);
+      } else {
+        pauseDownload(item.id);
+      }
+      item.status = DownloadStatus.failed;
+      item.errorDetails = 'Canceled';
+      item.speedBps = 0;
+      item.speedLabel = 'Canceled';
+      item.etaLabel = '—';
+    }
+    onUpdate();
   }
 
   bool removeDownload(int id, {bool removeOutput = true}) {

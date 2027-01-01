@@ -517,10 +517,12 @@ typedef _ManagerRecoverDart = int Function();
 typedef _ManagerAddHttpC = ffi.Int64 Function(
   ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
   ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+  ffi.Int32, ffi.Int64, ffi.Int32, ffi.Pointer<Utf8>,
 );
 typedef _ManagerAddHttpDart = int Function(
   ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
   ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+  int, int, int, ffi.Pointer<Utf8>,
 );
 typedef _ManagerAddHlsC = ffi.Int64 Function(
   ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
@@ -532,6 +534,10 @@ typedef _ManagerAddHlsDart = int Function(
 );
 typedef _ManagerIdC = ffi.Int32 Function(ffi.Int64 id);
 typedef _ManagerIdDart = int Function(int id);
+typedef _ManagerQueueRunningC = ffi.Int32 Function(ffi.Int32 running);
+typedef _ManagerQueueRunningDart = int Function(int running);
+typedef _ManagerQueueConfigureC = ffi.Int32 Function(ffi.Int32, ffi.Int32, ffi.Int32, ffi.Int32, ffi.Int32, ffi.Int32, ffi.Int32, ffi.Int32);
+typedef _ManagerQueueConfigureDart = int Function(int, int, int, int, int, int, int, int);
 typedef _ManagerRemoveC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 removeOutput);
 typedef _ManagerRemoveDart = int Function(int id, int removeOutput);
 typedef _ManagerJsonC = ffi.Int64 Function(ffi.Pointer<Utf8> output, ffi.Size capacity);
@@ -731,6 +737,8 @@ class NdmFfi {
   static _ManagerIdDart? _fnManagerStart;
   static _ManagerIdDart? _fnManagerPause;
   static _ManagerIdDart? _fnManagerResume;
+  static _ManagerQueueRunningDart? _fnManagerQueueSetRunning;
+  static _ManagerQueueConfigureDart? _fnManagerQueueConfigure;
   static _ManagerIdDart? _fnManagerCancel;
   static _ManagerRemoveDart? _fnManagerRemove;
   static _ManagerJsonDart? _fnManagerGetItemsJson;
@@ -994,6 +1002,8 @@ class NdmFfi {
         _fnManagerStart = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_start').asFunction();
         _fnManagerPause = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_pause').asFunction();
         _fnManagerResume = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_resume').asFunction();
+        _fnManagerQueueSetRunning = _lib!.lookup<ffi.NativeFunction<_ManagerQueueRunningC>>('ndm_manager_queue_set_running').asFunction();
+        _fnManagerQueueConfigure = _lib!.lookup<ffi.NativeFunction<_ManagerQueueConfigureC>>('ndm_manager_queue_configure').asFunction();
         _fnManagerCancel = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_cancel').asFunction();
         _fnManagerRemove = _lib!.lookup<ffi.NativeFunction<_ManagerRemoveC>>('ndm_manager_remove').asFunction();
         _fnManagerGetItemsJson = _lib!.lookup<ffi.NativeFunction<_ManagerJsonC>>('ndm_manager_get_items_json').asFunction();
@@ -2298,12 +2308,13 @@ class NdmFfi {
   }
 
   static int managerAddHttp({required String url, String page = '', required String folder,
-    required String name, String headers = '', String username = '', String password = '', String userAgent = ''}) {
+    required String name, String headers = '', String username = '', String password = '', String userAgent = '',
+    int threadCount = 1, int speedLimitBps = 0, int retryCount = 0, String perHostSettings = ''}) {
     _ensureLoaded();
     final fn = _fnManagerAddHttp;
     if (fn == null) return -1;
-    final values = [url, page, folder, name, headers, username, password, userAgent].map((v) => v.toNativeUtf8()).toList();
-    try { return fn(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]); }
+    final values = [url, page, folder, name, headers, username, password, userAgent, perHostSettings].map((v) => v.toNativeUtf8()).toList();
+    try { return fn(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], threadCount, speedLimitBps, retryCount, values[8]); }
     finally { for (final value in values) { calloc.free(value); } }
   }
 
@@ -2321,6 +2332,13 @@ class NdmFfi {
   static bool managerStart(int id) { _ensureLoaded(); return _fnManagerStart?.call(id) == 1; }
   static bool managerPause(int id) { _ensureLoaded(); return _fnManagerPause?.call(id) == 1; }
   static bool managerResume(int id) { _ensureLoaded(); return _fnManagerResume?.call(id) == 1; }
+  static bool managerQueueSetRunning(bool running) { _ensureLoaded(); return _fnManagerQueueSetRunning?.call(running ? 1 : 0) == 1; }
+  static bool managerQueueConfigure({required int maxConcurrent, bool startEnabled = false, bool endEnabled = false,
+    int daysMask = 0x7f, int startHour = 2, int startMinute = 30, int endHour = 7, int endMinute = 30}) {
+    _ensureLoaded();
+    return _fnManagerQueueConfigure?.call(maxConcurrent, startEnabled ? 1 : 0, endEnabled ? 1 : 0,
+      daysMask, startHour, startMinute, endHour, endMinute) == 1;
+  }
   static bool managerCancel(int id) { _ensureLoaded(); return _fnManagerCancel?.call(id) == 1; }
   static bool managerRemove(int id, {bool removeOutput = true}) {
     _ensureLoaded(); return _fnManagerRemove?.call(id, removeOutput ? 1 : 0) == 1;

@@ -38,6 +38,8 @@ public:
     bool remove(int64_t item_id);
     bool move(int64_t item_id, int32_t offset);
     void set_max_concurrent(int32_t value);
+    void configure_schedule(bool start_enabled, bool end_enabled, int32_t days_mask,
+        int32_t start_hour, int32_t start_minute, int32_t end_hour, int32_t end_minute);
     void start();
     void stop();
     void on_started(int64_t item_id);
