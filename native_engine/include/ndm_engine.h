@@ -412,6 +412,9 @@ NDM_API int32_t ndm_http_get_to_file(
     int32_t* http_status,
     int64_t* bytes_written
 );
+typedef void (*ndm_http_progress_callback)(int64_t download_id, int64_t bytes_received,
+    int64_t content_length, void* user_data);
+NDM_API void ndm_http_set_progress_callback(ndm_http_progress_callback callback, void* user_data);
 NDM_API void ndm_http_cancel(int64_t download_id);
 NDM_API int64_t ndm_file_size_bytes(const char* file_path);
 
@@ -449,6 +452,30 @@ typedef void (*ndm_completion_callback)(int32_t event_kind, int64_t object_id, v
 // event_kind 1=download complete, 2=queue empty, 3=queue end time reached.
 NDM_API void ndm_set_completion_callback(ndm_completion_callback callback, void* user_data);
 NDM_API void ndm_dispatch_completion_event(int32_t event_kind, int64_t object_id);
+
+// Native DownloadManager runtime. Item/event strings are UTF-8. JSON APIs
+// return required bytes (including the trailing NUL); a null/zero output is a
+// size query. Event kinds: 0 added, 1 started, 2 paused, 3 resumed,
+// 4 progress, 5 completed, 6 failed, 7 removed.
+typedef void (*ndm_manager_event_callback)(int32_t event_kind, int64_t id,
+    int32_t status, int64_t downloaded, int64_t total, int32_t has_error,
+    void* user_data);
+NDM_API int32_t ndm_manager_init(const char* storage_dir);
+NDM_API int32_t ndm_manager_recover(void);
+NDM_API int64_t ndm_manager_add_http(const char* url, const char* page,
+    const char* folder, const char* name, const char* headers_lines,
+    const char* username, const char* password, const char* user_agent);
+NDM_API int64_t ndm_manager_add_hls(const char* url, const char* page,
+    const char* folder, const char* name, const char* headers_lines,
+    const char* username, const char* password, const char* user_agent,
+    int32_t remux_to_mp4);
+NDM_API int32_t ndm_manager_start(int64_t id);
+NDM_API int32_t ndm_manager_pause(int64_t id);
+NDM_API int32_t ndm_manager_resume(int64_t id);
+NDM_API int32_t ndm_manager_cancel(int64_t id);
+NDM_API int32_t ndm_manager_remove(int64_t id, int32_t remove_output);
+NDM_API int64_t ndm_manager_get_items_json(char* out_json, size_t capacity);
+NDM_API void ndm_manager_set_event_callback(ndm_manager_event_callback callback, void* user_data);
 
 #ifdef __cplusplus
 }

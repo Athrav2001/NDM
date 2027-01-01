@@ -6,7 +6,9 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ndm {
@@ -94,6 +96,7 @@ public:
         std::shared_ptr<DownloadJobExtraConfig> extra = {}) override;
     void extra_configs_received(const DownloadJobExtraConfig& config) override;
     const std::vector<MediaSegment>& parts() const noexcept { return parts_; }
+    void restore_completed_segments(std::set<int64_t> segment_ids) { completed_segments_ = std::move(segment_ids); }
 private:
     std::string fetch_manifest();
     std::shared_ptr<HLSDownloadItem> hls_item_;
@@ -101,6 +104,7 @@ private:
     std::shared_ptr<SegmentedDownloadDestination> destination_;
     std::function<void(const HLSDownloadItem&, const std::vector<MediaSegment>&)> save_;
     std::vector<MediaSegment> parts_;
+    std::set<int64_t> completed_segments_;
     std::atomic_bool cancel_{false};
 };
 

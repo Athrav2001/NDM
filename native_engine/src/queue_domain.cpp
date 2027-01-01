@@ -52,7 +52,15 @@ void DownloadQueue::set_max_concurrent(int32_t value) {
 }
 void DownloadQueue::start() {
     std::vector<int64_t> starts;
-    { std::lock_guard<std::mutex> lock(mutex_); active_ = true; trimmed_items_.clear(); pump_locked(starts); }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        active_ = true;
+        trimmed_items_.clear();
+        pump_locked(starts);
+        if (model_.items.empty() && active_items_.empty() && model_.stop_on_empty) {
+            active_ = false;
+        }
+    }
     for (auto id : starts) if (start_item_) start_item_(id);
 }
 void DownloadQueue::stop() {
@@ -181,11 +189,17 @@ std::shared_ptr<DownloadQueue> QueueManager::add_queue(std::string name) {
 }
 bool QueueManager::delete_queue(int64_t id) {
     if (id == 0) return false;
-    std::lock_guard<std::mutex> lock(mutex_);
-    const auto it = std::find_if(queues_.begin(), queues_.end(), [id](const auto& queue) { return queue->model().id == id; });
-    if (it == queues_.end()) return false;
-    (*it)->stop();
-    queues_.erase(it);
+    std::shared_ptr<DownloadQueue> removed;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        const auto it = std::find_if(queues_.begin(), queues_.end(), [id](const auto& queue) { return queue->model().id == id; });
+        if (it == queues_.end()) return false;
+        removed = *it;
+        queues_.erase(it);
+    }
+    // Stopping may synchronously emit queue events back through dispatch(), which
+    // takes mutex_. Never invoke the queue while holding the manager lock.
+    removed->stop();
     return true;
 }
 std::shared_ptr<DownloadQueue> QueueManager::find(int64_t id) const {

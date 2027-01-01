@@ -31,7 +31,10 @@ struct NewDownloadItemProps {
     DownloadItemContext context;
 };
 
-enum class DownloadManagerEventType : int32_t { JobAdded, JobChanged, JobStarting, JobStarted, JobCompleted, JobCanceled, JobRemoved };
+enum class DownloadManagerEventType : int32_t {
+    JobAdded, JobChanged, JobStarting, JobStarted, JobCompleted, JobCanceled, JobRemoved,
+    JobResumed, JobPaused, JobFailed, JobProgress
+};
 struct DownloadManagerEvent {
     DownloadManagerEventType type;
     std::shared_ptr<IDownloadItem> item;

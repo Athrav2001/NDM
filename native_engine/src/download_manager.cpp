@@ -1,6 +1,7 @@
 #include "ndm_manager.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <stdexcept>
 
 namespace ndm {
@@ -50,10 +51,10 @@ bool DownloadManager::boot() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (booted_) return false;
         for (auto& item : persisted) {
-            if (!item || item->status == DownloadStatus::Completed || item->status == DownloadStatus::Error) continue;
+            if (!item) continue;
             next_id_ = std::max(next_id_, item->id + 1);
             items_[item->id] = item;
-            to_boot.push_back(create_job_locked(item));
+            if (item->status != DownloadStatus::Completed) to_boot.push_back(create_job_locked(item));
         }
         booted_ = true;
     }
@@ -149,19 +150,30 @@ bool DownloadManager::resume(int64_t id, DownloadItemContext context) {
         const auto found = items_.find(id);
         if (found == items_.end()) return false;
         item = found->second;
+        if (item->status == DownloadStatus::Completed) return false;
         target = create_job_locked(item);
         merged = contexts_[id].plus(context);
         contexts_[id] = merged;
+        item->status = DownloadStatus::Downloading;
+        if (!item->start_time) {
+            item->start_time = static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count());
+        }
     }
     emit(DownloadManagerEventType::JobStarting, item, merged);
+    emit(DownloadManagerEventType::JobResumed, item, merged);
+    emit(DownloadManagerEventType::JobStarted, item, merged);
     try {
         target->boot();
         target->resume();
         if (save_) save_(*item);
-        emit(target->status().phase == DownloadJobPhase::Finished ? DownloadManagerEventType::JobCompleted : DownloadManagerEventType::JobStarted, item, merged);
+        if (target->status().phase == DownloadJobPhase::Finished)
+            emit(DownloadManagerEventType::JobCompleted, item, merged);
+        else if (target->status().download_status == DownloadStatus::Error)
+            emit(DownloadManagerEventType::JobFailed, item, merged, target->status().error);
         return true;
     } catch (const std::exception& error) {
-        emit(DownloadManagerEventType::JobCanceled, item, merged, error.what());
+        emit(DownloadManagerEventType::JobFailed, item, merged, error.what());
         return false;
     }
 }
@@ -180,7 +192,7 @@ bool DownloadManager::pause(int64_t id, DownloadItemContext context) {
     }
     target->pause();
     if (save_) save_(*item);
-    emit(DownloadManagerEventType::JobCanceled, item, merged, target->status().error);
+    emit(DownloadManagerEventType::JobPaused, item, merged, target->status().error);
     return true;
 }
 bool DownloadManager::reset(int64_t id, DownloadItemContext context) {

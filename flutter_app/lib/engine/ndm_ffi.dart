@@ -510,6 +510,51 @@ typedef _KeepAliveDart = int Function(
   int ytdlpExtracting,
 );
 
+typedef _ManagerInitC = ffi.Int32 Function(ffi.Pointer<Utf8> storageDir);
+typedef _ManagerInitDart = int Function(ffi.Pointer<Utf8> storageDir);
+typedef _ManagerRecoverC = ffi.Int32 Function();
+typedef _ManagerRecoverDart = int Function();
+typedef _ManagerAddHttpC = ffi.Int64 Function(
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+);
+typedef _ManagerAddHttpDart = int Function(
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+);
+typedef _ManagerAddHlsC = ffi.Int64 Function(
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Int32,
+);
+typedef _ManagerAddHlsDart = int Function(
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>,
+  ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, ffi.Pointer<Utf8>, int,
+);
+typedef _ManagerIdC = ffi.Int32 Function(ffi.Int64 id);
+typedef _ManagerIdDart = int Function(int id);
+typedef _ManagerRemoveC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 removeOutput);
+typedef _ManagerRemoveDart = int Function(int id, int removeOutput);
+typedef _ManagerJsonC = ffi.Int64 Function(ffi.Pointer<Utf8> output, ffi.Size capacity);
+typedef _ManagerJsonDart = int Function(ffi.Pointer<Utf8> output, int capacity);
+typedef _ManagerEventC = ffi.Void Function(
+  ffi.Int32 kind, ffi.Int64 id, ffi.Int32 status, ffi.Int64 downloaded,
+  ffi.Int64 total, ffi.Int32 hasError, ffi.Pointer<ffi.Void> userData,
+);
+typedef _ManagerEventDart = void Function(
+  int kind, int id, int status, int downloaded, int total, int hasError,
+  ffi.Pointer<ffi.Void> userData,
+);
+typedef _SetManagerEventC = ffi.Void Function(
+  ffi.Pointer<ffi.NativeFunction<_ManagerEventC>> callback, ffi.Pointer<ffi.Void> userData,
+);
+typedef _SetManagerEventDart = void Function(
+  ffi.Pointer<ffi.NativeFunction<_ManagerEventC>> callback, ffi.Pointer<ffi.Void> userData,
+);
+
+typedef NdmManagerEventHandler = void Function(
+  int kind, int id, int status, int downloaded, int total, bool hasError,
+);
+
 class ClassifiedMedia {
   final String group; // Video / Audio / Streams / Files
   final String format; // MP4 / M4A / HLS / DASH / ZIP
@@ -698,6 +743,19 @@ class NdmFfi {
   static _SetCompletionCallbackDart? _fnSetCompletionCallback;
   static _DispatchCompletionDart? _fnDispatchCompletion;
   static ffi.NativeCallable<_CompletionCallbackC>? _completionNativeCallable;
+  static _ManagerInitDart? _fnManagerInit;
+  static _ManagerRecoverDart? _fnManagerRecover;
+  static _ManagerAddHttpDart? _fnManagerAddHttp;
+  static _ManagerAddHlsDart? _fnManagerAddHls;
+  static _ManagerIdDart? _fnManagerStart;
+  static _ManagerIdDart? _fnManagerPause;
+  static _ManagerIdDart? _fnManagerResume;
+  static _ManagerIdDart? _fnManagerCancel;
+  static _ManagerRemoveDart? _fnManagerRemove;
+  static _ManagerJsonDart? _fnManagerGetItemsJson;
+  static _SetManagerEventDart? _fnSetManagerEventCallback;
+  static ffi.NativeCallable<_ManagerEventC>? _managerNativeCallable;
+  static NdmManagerEventHandler? _managerEventHandler;
 
   static bool get isLoaded {
     _ensureLoaded();
@@ -950,6 +1008,19 @@ class NdmFfi {
             .asFunction();
         _fnDispatchCompletion = _lib!
             .lookup<ffi.NativeFunction<_DispatchCompletionC>>('ndm_dispatch_completion_event')
+            .asFunction();
+        _fnManagerInit = _lib!.lookup<ffi.NativeFunction<_ManagerInitC>>('ndm_manager_init').asFunction();
+        _fnManagerRecover = _lib!.lookup<ffi.NativeFunction<_ManagerRecoverC>>('ndm_manager_recover').asFunction();
+        _fnManagerAddHttp = _lib!.lookup<ffi.NativeFunction<_ManagerAddHttpC>>('ndm_manager_add_http').asFunction();
+        _fnManagerAddHls = _lib!.lookup<ffi.NativeFunction<_ManagerAddHlsC>>('ndm_manager_add_hls').asFunction();
+        _fnManagerStart = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_start').asFunction();
+        _fnManagerPause = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_pause').asFunction();
+        _fnManagerResume = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_resume').asFunction();
+        _fnManagerCancel = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_cancel').asFunction();
+        _fnManagerRemove = _lib!.lookup<ffi.NativeFunction<_ManagerRemoveC>>('ndm_manager_remove').asFunction();
+        _fnManagerGetItemsJson = _lib!.lookup<ffi.NativeFunction<_ManagerJsonC>>('ndm_manager_get_items_json').asFunction();
+        _fnSetManagerEventCallback = _lib!
+            .lookup<ffi.NativeFunction<_SetManagerEventC>>('ndm_manager_set_event_callback')
             .asFunction();
       }
     } catch (_) {
@@ -2236,5 +2307,78 @@ class NdmFfi {
       calloc.free(pUrl);
       calloc.free(outBuf);
     }
+  }
+
+  static bool managerInit(String storageDir) {
+    _ensureLoaded();
+    final fn = _fnManagerInit;
+    if (fn == null) return false;
+    final path = storageDir.toNativeUtf8();
+    try { return fn(path) == 0; } finally { calloc.free(path); }
+  }
+
+  static bool managerRecover() {
+    _ensureLoaded();
+    return _fnManagerRecover?.call() == 0;
+  }
+
+  static int managerAddHttp({required String url, String page = '', required String folder,
+    required String name, String headers = '', String username = '', String password = '', String userAgent = ''}) {
+    _ensureLoaded();
+    final fn = _fnManagerAddHttp;
+    if (fn == null) return -1;
+    final values = [url, page, folder, name, headers, username, password, userAgent].map((v) => v.toNativeUtf8()).toList();
+    try { return fn(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7]); }
+    finally { for (final value in values) { calloc.free(value); } }
+  }
+
+  static int managerAddHls({required String url, String page = '', required String folder,
+    required String name, String headers = '', String username = '', String password = '',
+    String userAgent = '', bool remuxToMp4 = true}) {
+    _ensureLoaded();
+    final fn = _fnManagerAddHls;
+    if (fn == null) return -1;
+    final values = [url, page, folder, name, headers, username, password, userAgent].map((v) => v.toNativeUtf8()).toList();
+    try { return fn(values[0], values[1], values[2], values[3], values[4], values[5], values[6], values[7], remuxToMp4 ? 1 : 0); }
+    finally { for (final value in values) { calloc.free(value); } }
+  }
+
+  static bool managerStart(int id) { _ensureLoaded(); return _fnManagerStart?.call(id) == 1; }
+  static bool managerPause(int id) { _ensureLoaded(); return _fnManagerPause?.call(id) == 1; }
+  static bool managerResume(int id) { _ensureLoaded(); return _fnManagerResume?.call(id) == 1; }
+  static bool managerCancel(int id) { _ensureLoaded(); return _fnManagerCancel?.call(id) == 1; }
+  static bool managerRemove(int id, {bool removeOutput = true}) {
+    _ensureLoaded(); return _fnManagerRemove?.call(id, removeOutput ? 1 : 0) == 1;
+  }
+
+  static String? managerItemsJson() {
+    _ensureLoaded();
+    final fn = _fnManagerGetItemsJson;
+    if (fn == null) return null;
+    final required = fn(ffi.nullptr, 0);
+    if (required <= 0 || required > 64 * 1024 * 1024) return null;
+    final output = calloc<ffi.Uint8>(required).cast<Utf8>();
+    try {
+      if (fn(output, required) != required) return null;
+      return output.toDartString();
+    } finally { calloc.free(output); }
+  }
+
+  static void _receiveManagerEvent(int kind, int id, int status, int downloaded, int total,
+      int hasError, ffi.Pointer<ffi.Void> userData) {
+    _managerEventHandler?.call(kind, id, status, downloaded, total, hasError != 0);
+  }
+
+  static void registerManagerEventCallback(NdmManagerEventHandler? callback) {
+    _ensureLoaded();
+    final setCallback = _fnSetManagerEventCallback;
+    if (setCallback == null) return;
+    _managerEventHandler = callback;
+    if (callback == null) {
+      setCallback(ffi.nullptr, ffi.nullptr);
+      return;
+    }
+    _managerNativeCallable ??= ffi.NativeCallable<_ManagerEventC>.listener(_receiveManagerEvent);
+    setCallback(_managerNativeCallable!.nativeFunction, ffi.nullptr);
   }
 }

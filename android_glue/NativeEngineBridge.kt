@@ -13,4 +13,9 @@ class NativeEngineBridge {
     external fun categoryAccepts(filename: String, url: String, fileTypesLines: String, urlPatternsLines: String): Boolean
     external fun perHostSettingsMatch(host: String, hostPatternsLines: String): Int
     external fun dispatchCompletionEvent(eventKind: Int, objectId: Long)
+    external fun managerInit(storageDir: String): Int
+    external fun managerRecover(): Int
+    external fun registerDownloadEventReceiver(receiver: DownloadForegroundService): Boolean
+    external fun unregisterDownloadEventReceiver()
+    external fun managerItemsJson(): String
 }

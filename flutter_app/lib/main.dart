@@ -182,7 +182,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         );
       },
     );
-    _manager.restoreQueueSnapshots(_downloads);
+    _manager.attachItems(_downloads);
+    for (final d in _downloads) {
+      if (d.id >= _nextId) _nextId = d.id + 1;
+    }
     _manager.refreshMissingStatus(_downloads);
 
     NdmAndroidBridge.setEventHandler(
@@ -222,7 +225,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   @override
   void dispose() {
     _downloadSaveTimer?.cancel();
-    _manager.pauseAll();
+    _manager.dispose();
     _downloadUpdates.dispose();
     NdmStorage.saveDownloads(_downloads);
     super.dispose();
@@ -538,7 +541,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   }
 
   void _removeItem(DemoDownload item, bool deleteFile) {
-    _manager.pauseDownload(item.id);
+    _manager.removeDownload(item.id, removeOutput: deleteFile);
     if (deleteFile) {
       try {
         final f = File(item.fullPath);
@@ -569,21 +572,30 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     setState(() {
       switch (mode) {
         case 'missing':
+          for (final d in _downloads.where((d) => d.isMissingOnDisk || (d.status == DownloadStatus.failed && !File(d.fullPath).existsSync())).toList()) {
+            _manager.removeDownload(d.id, removeOutput: false);
+          }
           _downloads.removeWhere(
             (d) => d.isMissingOnDisk || (d.status == DownloadStatus.failed && !File(d.fullPath).existsSync()),
           );
           break;
         case 'finished':
+          for (final d in _downloads.where((d) => d.status == DownloadStatus.completed).toList()) {
+            _manager.removeDownload(d.id, removeOutput: false);
+          }
           _downloads.removeWhere((d) => d.status == DownloadStatus.completed);
           break;
         case 'unfinished':
-          for (final d in _downloads) {
-            if (d.status != DownloadStatus.completed) _manager.pauseDownload(d.id);
+          for (final d in _downloads.where((d) => d.status != DownloadStatus.completed).toList()) {
+            _manager.removeDownload(d.id, removeOutput: true);
           }
           _downloads.removeWhere((d) => d.status != DownloadStatus.completed);
           break;
         case 'all':
           _manager.pauseAll();
+          for (final d in _downloads.toList()) {
+            _manager.removeDownload(d.id, removeOutput: true);
+          }
           _downloads.clear();
           break;
       }

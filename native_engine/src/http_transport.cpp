@@ -23,6 +23,20 @@ namespace {
 JavaVM* g_java_vm = nullptr;
 std::mutex g_cancel_mutex;
 std::unordered_map<int64_t, std::vector<std::shared_ptr<std::atomic_bool>>> g_http_cancellations;
+std::mutex g_progress_mutex;
+ndm_http_progress_callback g_progress_callback = nullptr;
+void* g_progress_user_data = nullptr;
+
+void report_progress(int64_t id, int64_t received, int64_t length) {
+    ndm_http_progress_callback callback = nullptr;
+    void* user_data = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_progress_mutex);
+        callback = g_progress_callback;
+        user_data = g_progress_user_data;
+    }
+    if (callback) callback(id, received, length, user_data);
+}
 
 bool has_exception(JNIEnv* env) {
     if (!env->ExceptionCheck()) return false;
@@ -155,11 +169,12 @@ NDM_API int32_t ndm_http_get_to_file(
     const jmethodID set_header = env->GetMethodID(
         http_class, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
     const jmethodID get_response = env->GetMethodID(http_class, "getResponseCode", "()I");
+    const jmethodID get_content_length = env->GetMethodID(http_class, "getContentLengthLong", "()J");
     const jmethodID get_input = env->GetMethodID(http_class, "getInputStream", "()Ljava/io/InputStream;");
     const jmethodID get_error = env->GetMethodID(http_class, "getErrorStream", "()Ljava/io/InputStream;");
     const jmethodID disconnect = env->GetMethodID(http_class, "disconnect", "()V");
     if (!set_follow || !set_connect_timeout || !set_read_timeout || !set_header ||
-        !get_response || !get_input || !get_error || !disconnect || has_exception(env)) {
+        !get_response || !get_input || !get_error || !disconnect || !get_content_length || has_exception(env)) {
         env->DeleteLocalRef(http_class);
         env->DeleteLocalRef(connection);
         env->DeleteLocalRef(url_object);
@@ -220,6 +235,17 @@ NDM_API int32_t ndm_http_get_to_file(
         return -9;
     }
     if (http_status) *http_status = status;
+    const int64_t expected_length = env->CallLongMethod(connection, get_content_length);
+    if (has_exception(env)) {
+        env->CallVoidMethod(connection, disconnect);
+        env->DeleteLocalRef(http_class);
+        env->DeleteLocalRef(connection);
+        env->DeleteLocalRef(url_object);
+        env->DeleteLocalRef(jurl);
+        env->DeleteLocalRef(url_class);
+        clear_task();
+        return -9;
+    }
 
     jobject input = status >= 400
         ? env->CallObjectMethod(connection, get_error)
@@ -271,6 +297,7 @@ NDM_API int32_t ndm_http_get_to_file(
             break;
         }
         total += count;
+        report_progress(download_id, total, expected_length);
         if (speed_limit_bps > 0) {
             const int32_t delay = ndm_speed_limit_delay_ms(download_id, count, speed_limit_bps);
             if (delay > 0) std::this_thread::sleep_for(std::chrono::milliseconds(delay));
@@ -306,6 +333,17 @@ NDM_API void ndm_http_cancel(int64_t download_id) {
     }
 #else
     (void)download_id;
+#endif
+}
+
+NDM_API void ndm_http_set_progress_callback(ndm_http_progress_callback callback, void* user_data) {
+#if defined(__ANDROID__)
+    std::lock_guard<std::mutex> lock(g_progress_mutex);
+    g_progress_callback = callback;
+    g_progress_user_data = user_data;
+#else
+    (void)callback;
+    (void)user_data;
 #endif
 }
 

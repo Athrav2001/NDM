@@ -115,6 +115,9 @@ class NdmStorage {
       final dir = await getApplicationDocumentsDirectory();
       _appDocsPath = dir.path;
       await _migrateDownloadsToNativeFile();
+      if (NdmFfi.managerInit('${dir.path}/native_download_manager')) {
+        NdmFfi.managerRecover();
+      }
     } catch (_) {}
     _installLocalCrashLogger();
   }

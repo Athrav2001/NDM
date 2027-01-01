@@ -31,6 +31,7 @@ add_library(ndm_engine SHARED
     src/keyed_lock.cpp
     src/native_logger.cpp
     src/ndm_engine.cpp
+    src/ndm_runtime.cpp
     src/og_parity.cpp
     src/part_engine.cpp
     src/part_downloader.cpp

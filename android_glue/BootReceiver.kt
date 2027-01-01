@@ -3,6 +3,7 @@ package com.neo.ndm
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -10,7 +11,14 @@ class BootReceiver : BroadcastReceiver() {
             val prefs = context.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
             val autoStart = prefs.getBoolean("flutter.ndm_autostart", true)
             if (autoStart) {
-                // Keep service cold until user resumes or queues exist; avoids Android 12+ background start crash
+                val service = Intent(context, DownloadForegroundService::class.java).apply {
+                    action = DownloadForegroundService.ACTION_RECOVER
+                }
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(service)
+                    else context.startService(service)
+                } catch (_: Exception) {
+                }
             }
         }
     }

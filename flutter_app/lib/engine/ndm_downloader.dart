@@ -118,15 +118,205 @@ class NdmDownloadManager {
   final List<DemoDownload> _pendingQueue = [];
   final Map<int, DemoDownload> _itemsById = {};
   final Map<int, List<int>> _speedSamples = {};
+  final Map<int, int> _nativeIdByUiId = {};
+  final Map<int, int> _uiIdByNativeId = {};
+  final Set<int> _nativeActive = <int>{};
+  final Map<int, ({int bytes, DateTime at})> _nativeProgressSamples = {};
+  Timer? _nativePollTimer;
   late final bool _nativeCompletionEventsEnabled;
 
-  bool isRunning(int id) => _tasks.containsKey(id);
-  int get activeCount => _tasks.length;
+  bool isRunning(int id) => _tasks.containsKey(id) || _nativeActive.contains(id);
+  int get activeCount => _tasks.length + _nativeActive.length;
+
+  void attachItems(List<DemoDownload> downloads) {
+    _itemsById.addEntries(downloads.map((item) => MapEntry(item.id, item)));
+    if (!NdmFfi.isLoaded) return;
+    final nativeItems = _readNativeItems();
+    for (final item in downloads) {
+      if (item.useYtDlpFallback || item.ytDlpFormatId.isNotEmpty || item.pairedAudioUrl.isNotEmpty) continue;
+      final native = nativeItems.where((record) =>
+          record['url'] == item.url && record['folder'] == item.folder && record['name'] == item.name).firstOrNull;
+      if (native == null && (item.status == DownloadStatus.completed || item.status == DownloadStatus.failed)) continue;
+      final nativeId = native == null ? _addNativeItem(item) : (native['id'] as int? ?? -1);
+      if (nativeId >= 0) {
+        _nativeIdByUiId[item.id] = nativeId;
+        _uiIdByNativeId[nativeId] = item.id;
+      }
+    }
+    var nextUiId = downloads.fold<int>(0, (maxId, item) => item.id >= maxId ? item.id + 1 : maxId);
+    for (final native in nativeItems) {
+      final nativeId = native['id'] as int?;
+      if (nativeId == null || _uiIdByNativeId.containsKey(nativeId)) continue;
+      final nativeStatus = native['status'] as int? ?? 1;
+      final status = switch (nativeStatus) {
+        0 => DownloadStatus.failed,
+        2 => DownloadStatus.paused,
+        3 => DownloadStatus.downloading,
+        4 => DownloadStatus.completed,
+        _ => DownloadStatus.paused,
+      };
+      final total = native['length'] as int? ?? 0;
+      final item = DemoDownload(
+        id: nextUiId++,
+        name: native['name'] as String? ?? 'download',
+        url: native['url'] as String? ?? '',
+        kind: native['kind'] == 'hls' ? 'HLS' : 'HTTP',
+        status: status,
+        category: MediaCategory.general,
+        progress: status == DownloadStatus.completed ? 1 : 0,
+        sizeBytes: total,
+        downloadedLabel: '0 B',
+        totalLabel: total > 0 ? formatBytes(total) : '—',
+        speedLabel: status == DownloadStatus.completed ? 'Done' : 'Paused',
+        etaLabel: '—',
+        threads: 1,
+        folder: native['folder'] as String? ?? NdmStorage.defaultFolder,
+        parts: const [],
+      );
+      downloads.add(item);
+      _itemsById[item.id] = item;
+      _nativeIdByUiId[item.id] = nativeId;
+      _uiIdByNativeId[nativeId] = item.id;
+    }
+    _syncNativeStates();
+    _nativePollTimer?.cancel();
+    _nativePollTimer = Timer.periodic(const Duration(milliseconds: 500), (_) => _syncNativeStates());
+  }
+
+  List<Map<String, dynamic>> _readNativeItems() {
+    try {
+      final raw = NdmFfi.managerItemsJson();
+      if (raw == null) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return decoded.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    } catch (_) { return const []; }
+  }
+
+  int _addNativeItem(DemoDownload item) {
+    final headers = StringBuffer(item.headersRaw.trim());
+    if (item.referer.trim().isNotEmpty) headers.writeln('\nReferer: ${item.referer.trim()}');
+    final hls = item.kind.toLowerCase() == 'hls' || item.url.toLowerCase().contains('.m3u8');
+    if (hls) {
+      return NdmFfi.managerAddHls(url: item.url, page: item.ytDlpPageUrl, folder: item.folder,
+        name: item.name, headers: headers.toString(), username: item.username, password: item.password,
+        userAgent: item.userAgent, remuxToMp4: item.useFfmpegMp4Conversion);
+    }
+    return NdmFfi.managerAddHttp(url: item.url, page: item.ytDlpPageUrl, folder: item.folder,
+      name: item.name, headers: headers.toString(), username: item.username, password: item.password,
+      userAgent: item.userAgent);
+  }
+
+  void _syncNativeStates() {
+    var changed = false;
+    for (final record in _readNativeItems()) {
+      final nativeId = record['id'] as int?;
+      final uiId = nativeId == null ? null : _uiIdByNativeId[nativeId];
+      final item = uiId == null ? null : _itemsById[uiId];
+      if (item == null) continue;
+      final status = record['status'] as int? ?? 1;
+      if (status == 3) {
+        item.status = DownloadStatus.downloading;
+        _nativeActive.add(item.id);
+        final downloaded = record['downloaded'] as int? ?? 0;
+        final total = record['length'] as int? ?? 0;
+        final previous = _nativeProgressSamples[item.id];
+        final now = DateTime.now();
+        final elapsedMs = previous == null ? 0 : now.difference(previous.at).inMilliseconds;
+        final speed = previous == null || elapsedMs <= 0 ? 0 : ((downloaded - previous.bytes) * 1000 ~/ elapsedMs).clamp(0, 1 << 30).toInt();
+        _nativeProgressSamples[item.id] = (bytes: downloaded, at: now);
+        _updateProgress(item, downloaded, total, speed);
+        changed = true;
+      } else if (status == 4) {
+        final justCompleted = item.status != DownloadStatus.completed;
+        changed = changed || justCompleted;
+        item.status = DownloadStatus.completed;
+        item.progress = 1;
+        item.speedLabel = 'Done';
+        _nativeActive.remove(item.id);
+        if (justCompleted) onCompleted?.call(item);
+      } else if (status == 0) {
+        changed = changed || item.status != DownloadStatus.failed;
+        item.status = DownloadStatus.failed;
+        item.errorDetails = record['error'] as String?;
+        item.speedLabel = 'Error';
+        _nativeActive.remove(item.id);
+      } else if (status == 2) {
+        changed = changed || item.status != DownloadStatus.paused;
+        item.status = DownloadStatus.paused;
+        item.speedLabel = 'Paused';
+        _nativeActive.remove(item.id);
+      }
+    }
+    if (changed) onUpdate();
+  }
+
+  void dispose() {
+    _nativePollTimer?.cancel();
+    _nativePollTimer = null;
+  }
+
+  void _onNativeManagerEvent(int kind, int nativeId, int nativeStatus, int downloaded, int total, bool hasError) {
+    final uiId = _uiIdByNativeId[nativeId];
+    final item = uiId == null ? null : _itemsById[uiId];
+    if (item == null) return;
+    switch (kind) {
+      case 0:
+        item.status = DownloadStatus.queued;
+        break;
+      case 1:
+      case 3:
+        item.status = DownloadStatus.downloading;
+        _nativeActive.add(item.id);
+        break;
+      case 2:
+        item.status = DownloadStatus.paused;
+        item.speedBps = 0;
+        item.speedLabel = 'Paused';
+        item.etaLabel = '—';
+        _nativeActive.remove(item.id);
+        break;
+      case 4:
+        final previous = _nativeProgressSamples[item.id];
+        final now = DateTime.now();
+        final elapsedMs = previous == null ? 0 : now.difference(previous.at).inMilliseconds;
+        final speed = previous == null || elapsedMs <= 0 ? 0 : ((downloaded - previous.bytes) * 1000 ~/ elapsedMs).clamp(0, 1 << 30).toInt();
+        _nativeProgressSamples[item.id] = (bytes: downloaded, at: now);
+        item.status = DownloadStatus.downloading;
+        item.sizeBytes = total > 0 ? total : item.sizeBytes;
+        _updateProgress(item, downloaded, total, speed);
+        return;
+      case 5:
+        item.status = DownloadStatus.completed;
+        item.progress = 1;
+        item.speedBps = 0;
+        item.speedLabel = 'Done';
+        item.etaLabel = '0s';
+        _nativeActive.remove(item.id);
+        onCompleted?.call(item);
+        break;
+      case 6:
+        item.status = DownloadStatus.failed;
+        item.errorDetails = hasError ? 'Native download failed.' : item.errorDetails;
+        item.speedBps = 0;
+        item.speedLabel = 'Error';
+        item.etaLabel = '—';
+        _nativeActive.remove(item.id);
+        break;
+      case 7:
+        _nativeActive.remove(item.id);
+        _nativeProgressSamples.remove(item.id);
+        _nativeIdByUiId.remove(item.id);
+        _uiIdByNativeId.remove(nativeId);
+        break;
+    }
+    onUpdate();
+  }
 
   int totalSpeedBps(List<DemoDownload> items) {
     int sum = 0;
     for (final d in items) {
-      if (d.isRunning && _tasks.containsKey(d.id)) {
+      if (d.isRunning && (_tasks.containsKey(d.id) || _nativeActive.contains(d.id))) {
         sum += d.speedBps;
       }
     }
@@ -468,16 +658,32 @@ class NdmDownloadManager {
     }
     _speedSamples.remove(item.id);
     _itemsById[item.id] = item;
-    if (NdmFfi.isLoaded) {
-      NdmFfi.queueSetRunning(_queueId(item), true);
-      NdmFfi.queueAdd(_queueId(item), item.id);
-      _persistNativeQueue(item);
-      item.status = DownloadStatus.queued;
-      item.speedLabel = 'Waiting slot…';
-      item.speedBps = 0;
-      item.etaLabel = '—';
-      onUpdate();
-      _pumpNativeQueue(item);
+    final nativeSupported = NdmFfi.isLoaded && !item.useYtDlpFallback &&
+        item.ytDlpFormatId.isEmpty && item.pairedAudioUrl.isEmpty;
+    if (nativeSupported) {
+      var nativeId = _nativeIdByUiId[item.id];
+      final isNew = nativeId == null;
+      nativeId ??= _addNativeItem(item);
+      if (nativeId < 0) {
+        item.status = DownloadStatus.failed;
+        item.errorDetails = 'Native download manager could not add this item.';
+        item.speedLabel = 'Error';
+        onUpdate();
+        return;
+      }
+      _nativeIdByUiId[item.id] = nativeId;
+      _uiIdByNativeId[nativeId] = item.id;
+      final started = isNew ? NdmFfi.managerStart(nativeId) : NdmFfi.managerResume(nativeId);
+      if (!started) {
+        item.status = DownloadStatus.failed;
+        item.errorDetails = 'Native download manager could not start this item.';
+        item.speedLabel = 'Error';
+        onUpdate();
+      } else {
+        item.status = DownloadStatus.downloading;
+        _nativeActive.add(item.id);
+        onUpdate();
+      }
       return;
     }
     _pendingQueue.removeWhere((e) => e.id == item.id);
@@ -1759,6 +1965,21 @@ class NdmDownloadManager {
   }
 
   void pauseDownload(int id) {
+    final nativeId = _nativeIdByUiId[id];
+    if (nativeId != null) {
+      NdmFfi.managerPause(nativeId);
+      _nativeActive.remove(id);
+      _nativeProgressSamples.remove(id);
+      final item = _itemsById[id];
+      if (item != null) {
+        item.status = DownloadStatus.paused;
+        item.speedBps = 0;
+        item.speedLabel = 'Paused';
+        item.etaLabel = '—';
+        onUpdate();
+      }
+      return;
+    }
     if (NdmFfi.isLoaded) {
       final task = _tasks[id];
       if (task == null) {
@@ -1837,6 +2058,9 @@ class NdmDownloadManager {
 
   void pauseAll() {
     _pendingQueue.clear();
+    for (final id in _nativeIdByUiId.values.toList()) {
+      NdmFfi.managerPause(id);
+    }
     if (NdmFfi.isLoaded) {
       NdmFfi.schedulerClearPending();
       for (final item in _itemsById.values.where((d) => d.status == DownloadStatus.queued)) {
@@ -1850,5 +2074,20 @@ class NdmDownloadManager {
     for (final id in _tasks.keys.toList()) {
       pauseDownload(id);
     }
+  }
+
+  bool removeDownload(int id, {bool removeOutput = true}) {
+    final nativeId = _nativeIdByUiId[id];
+    if (nativeId == null) return false;
+    final removed = NdmFfi.managerRemove(nativeId, removeOutput: removeOutput);
+    if (removed) {
+      _nativeActive.remove(id);
+      _nativeProgressSamples.remove(id);
+      _nativeIdByUiId.remove(id);
+      _uiIdByNativeId.remove(nativeId);
+      _itemsById.remove(id);
+      onUpdate();
+    }
+    return removed;
   }
 }

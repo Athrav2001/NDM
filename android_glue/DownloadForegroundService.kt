@@ -9,7 +9,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.Handler
+import android.os.Looper
+import org.json.JSONArray
 import androidx.core.app.NotificationCompat
+import java.io.File
 
 class DownloadForegroundService : Service() {
     private val nativeEngine = NativeEngineBridge()
@@ -19,6 +23,7 @@ class DownloadForegroundService : Service() {
         const val NOTIF_ID = 1001
         const val ACTION_UPDATE = "com.neo.ndm.ACTION_UPDATE"
         const val ACTION_STOP = "com.neo.ndm.ACTION_STOP"
+        const val ACTION_RECOVER = "com.neo.ndm.ACTION_RECOVER"
         const val ACTION_PAUSE_ALL_BROADCAST = "com.neo.ndm.ACTION_PAUSE_ALL_BROADCAST"
         const val ACTION_STOP_ALL_BROADCAST = "com.neo.ndm.ACTION_STOP_ALL_BROADCAST"
 
@@ -56,6 +61,10 @@ class DownloadForegroundService : Service() {
         }
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private val downloadNotificationIds = mutableMapOf<Long, Int>()
+    private var nativeListenerRegistered = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onCreate() {
@@ -63,15 +72,91 @@ class DownloadForegroundService : Service() {
         ensureChannel()
     }
 
+    private fun initializeNativeRuntime(): Boolean {
+        val storage = File(filesDir, "app_flutter/native_download_manager").absolutePath
+        if (nativeEngine.managerInit(storage) != 0) return false
+        if (!nativeListenerRegistered) {
+            nativeListenerRegistered = nativeEngine.registerDownloadEventReceiver(this)
+        }
+        return nativeEngine.managerRecover() == 0
+    }
+
+    @Suppress("unused")
+    fun onNativeDownloadEvent(kind: Int, id: Long, status: Int, downloaded: Long, total: Long, hasError: Boolean) {
+        handler.post {
+            if (kind == 7) {
+                downloadNotificationIds.remove(id)?.let {
+                    (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(it)
+                }
+                refreshAggregateNotification()
+                return@post
+            }
+            val item = runCatching {
+                val items = JSONArray(nativeEngine.managerItemsJson())
+                (0 until items.length()).map { items.getJSONObject(it) }.firstOrNull { it.optLong("id", -1) == id }
+            }.getOrNull()
+            val title = item?.optString("name")?.takeIf { it.isNotBlank() } ?: "Download $id"
+            val percent = if (total > 0) ((downloaded.coerceAtLeast(0) * 100L) / total).coerceIn(0, 100).toInt() else 0
+            val statusText = when (kind) {
+                0 -> "Added"
+                1 -> "Starting"
+                2 -> "Paused"
+                3 -> "Resuming"
+                4 -> if (total > 0) "$percent% · ${downloaded / 1024} KB" else "Downloading · ${downloaded / 1024} KB"
+                5 -> "Completed"
+                6 -> if (hasError) "Download failed" else "Failed"
+                else -> "Download status updated"
+            }
+            val notificationId = downloadNotificationIds.getOrPut(id) { 2000 + (id % 100000).toInt() }
+            val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle(title)
+                .setContentText(statusText)
+                .setOnlyAlertOnce(true)
+                .setOngoing(kind in setOf(1, 3, 4))
+                .setAutoCancel(kind in setOf(5, 6))
+            if (kind == 4 && total > 0) builder.setProgress(100, percent, false)
+            else if (kind in setOf(1, 3, 4)) builder.setProgress(100, 0, true)
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).notify(notificationId, builder.build())
+            refreshAggregateNotification()
+        }
+    }
+
+    private fun refreshAggregateNotification() {
+        val active = nativeActiveCount()
+        if (active == 0) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            return
+        }
+        val notification = buildNotification(active, "NDM downloads", "$active active download(s)", 0)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else startForeground(NOTIF_ID, notification)
+    }
+
+    private fun nativeActiveCount(): Int = runCatching {
+            val items = JSONArray(nativeEngine.managerItemsJson())
+            (0 until items.length()).count { items.getJSONObject(it).optInt("status", 0) == 3 }
+        }.getOrDefault(0)
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
+            ACTION_RECOVER -> {
+                val pending = buildNotification(1, "NDM", "Recovering downloads", 0)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    startForeground(NOTIF_ID, pending, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+                } else startForeground(NOTIF_ID, pending)
+                if (initializeNativeRuntime()) refreshAggregateNotification()
+                return START_STICKY
+            }
             ACTION_STOP -> {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
-                val count = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1)
+                initializeNativeRuntime()
+                val count = maxOf(intent.getIntExtra(EXTRA_ACTIVE_COUNT, 0), nativeActiveCount())
                 if (!nativeEngine.shouldKeepAliveService(count, 0, 0)) {
                     stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf(startId)
@@ -89,6 +174,12 @@ class DownloadForegroundService : Service() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        if (nativeListenerRegistered) nativeEngine.unregisterDownloadEventReceiver()
+        nativeListenerRegistered = false
+        super.onDestroy()
     }
 
     private fun ensureChannel() {

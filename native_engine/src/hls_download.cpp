@@ -195,6 +195,7 @@ void HLSDownloadJob::reset() {
     cancel_.store(true);
     destination_->cleanup();
     parts_.clear();
+    completed_segments_.clear();
     hls_item_->content_length = IDownloadItem::length_unknown;
     hls_item_->status = DownloadStatus::Added;
     hls_item_->duration.reset();
@@ -229,8 +230,22 @@ void HLSDownloadJob::resume() {
         credentials.user_agent = hls_item_->agent;
         for (auto& part : parts_) {
             if (cancel_.load()) throw std::runtime_error("download canceled");
+            if (completed_segments_.contains(part.segment_index)) {
+                const auto part_path = destination_->part_path(part.segment_index);
+                std::error_code ec;
+                const auto size = std::filesystem::file_size(part_path, ec);
+                if (!ec && size > 0 && size <= static_cast<uintmax_t>(INT64_MAX)) {
+                    part.current = static_cast<int64_t>(size);
+                    part.length = part.current;
+                    part.completed = true;
+                    part.status = PartStatus::Completed;
+                    continue;
+                }
+                completed_segments_.erase(part.segment_index);
+            }
             HLSPartDownloader downloader(part, destination_, hls_item_->url, credentials, client_);
             if (!downloader.download()) throw std::runtime_error("HLS segment download failed");
+            completed_segments_.insert(part.segment_index);
             save_state();
         }
         std::vector<int64_t> ids;
