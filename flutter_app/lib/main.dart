@@ -19,6 +19,18 @@ import 'theme/neo_themes.dart';
 import 'widgets/add_download_sheet.dart';
 import 'widgets/download_detail_sheet.dart';
 
+String formatBytes(int bytes) {
+  if (bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  var value = bytes.toDouble();
+  var idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return idx == 0 ? '${bytes} B' : '${value.toStringAsFixed(idx >= 2 ? 1 : 0)} ${units[idx]}';
+}
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await NdmPrefs.init();

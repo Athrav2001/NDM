@@ -28,9 +28,6 @@ class NdmFfi {
 
   static bool get isLoaded => _library != null;
 
-  static T _lookup<T extends Function>(String symbol) =>
-      _library!.lookupFunction<T, T>(symbol);
-
   static String _readBuf(int cap, int Function(ffi.Pointer<Utf8>, int) fn,
       {bool zeroIsOk = true}) {
     final buf = calloc<ffi.Uint8>(cap);
@@ -416,13 +413,17 @@ class NdmFfi {
   static String generateCurl({
     required String url,
     String headersLines = '',
-    String user = '',
-    String pass = '',
+    Map<String, String>? headers,
+    String? user,
+    String? pass,
   }) {
+    final resolvedHeaders = headers != null && headers.isNotEmpty
+        ? headers.entries.map((e) => '${e.key}: ${e.value}').join('\n')
+        : headersLines;
     final u = url.toNativeUtf8();
-    final h = headersLines.toNativeUtf8();
-    final usr = user.toNativeUtf8();
-    final pw = pass.toNativeUtf8();
+    final h = resolvedHeaders.toNativeUtf8();
+    final usr = (user ?? '').toNativeUtf8();
+    final pw = (pass ?? '').toNativeUtf8();
     try {
       return _readBuf(
         16384,
@@ -447,9 +448,9 @@ class NdmFfi {
   }
 
   static List<String> expandBatchWildcard(
-    String templateUrl,
-    int fromVal,
-    int toVal, {
+    String templateUrl, {
+    required int fromVal,
+    required int toVal,
     int lenMode = 0,
     int customLen = 0,
   }) {
@@ -582,8 +583,8 @@ class NdmFfi {
     final tsv = parseCurlTsv(curlCmd);
     if (tsv.isEmpty) return null;
     String url = '';
-    String user = '';
-    String pass = '';
+    String? user;
+    String? pass;
     final headers = <String, String>{};
     for (final line in tsv.split('\n')) {
       final parts = line.split('\t');
@@ -657,15 +658,17 @@ class NdmFfi {
 class NdmParsedCurl {
   final String url;
   final Map<String, String> headers;
-  final String user;
-  final String pass;
+  final String? user;
+  final String? pass;
   const NdmParsedCurl({
     required this.url,
     required this.headers,
-    required this.user,
-    required this.pass,
+    this.user,
+    this.pass,
   });
 }
+
+typedef HlsPlaylist = NdmHlsPlaylist;
 
 class NdmMediaInfo {
   final String group;

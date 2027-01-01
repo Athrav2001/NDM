@@ -322,8 +322,8 @@ class NdmPrefs {
 
   static String _cacheKey(String url) => 'ndm_ab_cache_${url.hashCode}';
 
-  static Future<String> loadAdBlockRuleCache(String url) async =>
-      _prefs?.getString(_cacheKey(url)) ?? '';
+  static Future<String?> loadAdBlockRuleCache(String url) async =>
+      _prefs?.getString(_cacheKey(url));
 
   static Future<void> saveAdBlockRuleCache(String url, String text) async =>
       _prefs?.setString(_cacheKey(url), text);
@@ -331,3 +331,6 @@ class NdmPrefs {
   static Future<void> deleteAdBlockRuleCache(String url) async =>
       _prefs?.remove(_cacheKey(url));
 }
+
+List<StoredCategoryRule> buildDefaultStoredCategories() =>
+    NdmPrefs._defaultCategories();
