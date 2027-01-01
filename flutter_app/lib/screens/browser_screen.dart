@@ -1649,9 +1649,16 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       tooltip: 'Grabber',
                       onPressed: _openGrabberSheet,
                       icon: Badge(
-                        label: Text('${_grabbedMedia.length}'),
+                        label: Text(
+                          '${_grabbedMedia.length}',
+                          maxLines: 1,
+                          style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700),
+                        ),
                         isLabelVisible: _grabbedMedia.isNotEmpty,
                         backgroundColor: p.accent,
+                        textColor: p.onPrimary,
+                        largeSize: 18,
+                        padding: const EdgeInsets.symmetric(horizontal: 5),
                         child: Icon(Icons.video_collection_outlined, color: p.accentBright),
                       ),
                     ),
