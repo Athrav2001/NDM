@@ -12,6 +12,8 @@ import android.os.IBinder
 import androidx.core.app.NotificationCompat
 
 class DownloadForegroundService : Service() {
+    private val nativeEngine = NativeEngineBridge()
+
     companion object {
         const val CHANNEL_ID = "ndm_downloads"
         const val NOTIF_ID = 1001
@@ -70,6 +72,11 @@ class DownloadForegroundService : Service() {
             }
             ACTION_UPDATE -> {
                 val count = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 1)
+                if (!nativeEngine.shouldKeepAliveService(count, 0, 0)) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf(startId)
+                    return START_NOT_STICKY
+                }
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "NDM Download"
                 val text = intent.getStringExtra(EXTRA_TEXT) ?: ""
                 val progress = intent.getIntExtra(EXTRA_PROGRESS, 0).coerceIn(0, 100)

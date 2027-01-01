@@ -14,6 +14,10 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.webkit.MimeTypeMap
+import android.webkit.CookieManager
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewDatabase
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -24,6 +28,10 @@ import java.io.File
 
 class MainActivity : FlutterActivity() {
     companion object {
+        init {
+            System.loadLibrary("ndm_engine")
+        }
+
         private const val CHANNEL = "com.neo.ndm/android"
         private const val REQ_STORAGE = 2001
         private const val REQ_NOTIF = 2002
@@ -33,6 +41,7 @@ class MainActivity : FlutterActivity() {
     private var methodChannel: MethodChannel? = null
     private var pendingPermResult: MethodChannel.Result? = null
     private var initialSharedUrl: String? = null
+    private var initialBrowserLaunch = false
     private var notifReceiverRegistered = false
 
     private val notifActionReceiver = object : BroadcastReceiver() {
@@ -52,16 +61,30 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         initialSharedUrl = extractSharedUrl(intent)
+        initialBrowserLaunch = isBrowserLauncherIntent(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (isBrowserLauncherIntent(intent)) {
+            methodChannel?.invokeMethod("onBrowserLaunch", null)
+            return
+        }
+        if (intent.action == Intent.ACTION_MAIN &&
+            intent.component?.className == MainActivity::class.java.name
+        ) {
+            methodChannel?.invokeMethod("onHomeLaunch", null)
+            return
+        }
         val url = extractSharedUrl(intent)
         if (!url.isNullOrBlank()) {
             methodChannel?.invokeMethod("onSharedUrl", url)
         }
     }
+
+    private fun isBrowserLauncherIntent(intent: Intent?): Boolean =
+        intent?.component?.className == BROWSER_ALIAS
 
     private fun extractSharedUrl(intent: Intent?): String? {
         if (intent == null) return null
@@ -114,6 +137,26 @@ class MainActivity : FlutterActivity() {
                     val u = initialSharedUrl
                     initialSharedUrl = null
                     result.success(u)
+                }
+                "isBrowserLauncherIntent" -> {
+                    result.success(initialBrowserLaunch)
+                    initialBrowserLaunch = false
+                }
+                "clearBrowserData" -> {
+                    runCatching {
+                        WebStorage.getInstance().deleteAllData()
+                        WebViewDatabase.getInstance(this).clearHttpAuthUsernamePassword()
+                        WebView(this).apply {
+                            clearCache(true)
+                            clearHistory()
+                            clearFormData()
+                            destroy()
+                        }
+                    }
+                    CookieManager.getInstance().removeAllCookies {
+                        CookieManager.getInstance().flush()
+                        result.success(true)
+                    }
                 }
 
                 "isStoragePermissionGranted" -> {
@@ -272,22 +315,40 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
 
+                "ytdlpCancelDownload" -> {
+                    val processId = call.argument<String>("processId") ?: "ndm_ytdlp_dl"
+                    YtDlpBridge.cancelDownload(processId)
+                    result.success(null)
+                }
+
                 "ytdlpDownload" -> {
                     val url = call.argument<String>("url") ?: ""
                     val outputPath = call.argument<String>("outputPath") ?: ""
                     val ua = call.argument<String>("userAgent")
+                    val headersRaw = call.argument<String>("headersRaw") ?: ""
+                    val formatId = call.argument<String>("formatId")
+                    val infoJsonPath = call.argument<String>("infoJsonPath")
+                    val preferCookies = call.argument<Boolean>("preferCookies") ?: false
                     val processId = call.argument<String>("processId") ?: "ndm_ytdlp_dl"
                     YtDlpBridge.downloadToFileAsync(
                         context = this,
                         pageUrl = url,
                         outputPath = outputPath,
                         userAgent = ua,
+                        headersRaw = headersRaw,
+                        formatId = formatId,
+                        infoJsonPath = infoJsonPath,
+                        preferCookies = preferCookies,
                         processId = processId,
-                        onProgress = { pct ->
+                        onProgress = { pct, line ->
                             runOnUiThread {
                                 ch.invokeMethod(
                                     "onYtDlpProgress",
-                                    mapOf("processId" to processId, "progress" to pct.toDouble())
+                                    mapOf(
+                                        "processId" to processId,
+                                        "progress" to pct.toDouble(),
+                                        "line" to line,
+                                    )
                                 )
                             }
                         },

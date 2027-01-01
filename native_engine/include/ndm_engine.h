@@ -321,6 +321,100 @@ NDM_API int32_t ndm_atomic_write_file(
     size_t content_len
 );
 
+// Reads a file into caller-owned memory. A null output with zero capacity
+// returns the required byte count; otherwise returns bytes read or a negative
+// error code. Files larger than 64 MiB are rejected.
+NDM_API int64_t ndm_read_file(
+    const char* file_path,
+    uint8_t* out_content,
+    size_t out_capacity
+);
+
+// Appends bytes to a file and fsyncs the result. Returns 0 on success.
+NDM_API int32_t ndm_append_file(
+    const char* file_path,
+    const uint8_t* content,
+    size_t content_len
+);
+
+// Removes a regular file. Returns 0 on success, negative on failure.
+NDM_API int32_t ndm_delete_file(const char* file_path);
+
+// Global download concurrency scheduler. Returns 1 for active, 0 for pending.
+NDM_API int32_t ndm_scheduler_start(int64_t download_id, int32_t max_active);
+// Releases an active slot and promotes the oldest pending id, or returns -1.
+NDM_API int64_t ndm_scheduler_finish(int64_t download_id);
+// Cancels active or pending work and optionally returns the promoted id.
+NDM_API int32_t ndm_scheduler_cancel(int64_t download_id, int64_t* promoted_id);
+NDM_API int32_t ndm_scheduler_is_active(int64_t download_id);
+NDM_API int32_t ndm_scheduler_active_count(void);
+NDM_API int32_t ndm_scheduler_clear_pending(void);
+// Shared per-download leaky-bucket pacing. Returns required sleep time in ms.
+NDM_API int32_t ndm_speed_limit_delay_ms(int64_t download_id, int64_t chunk_bytes, int64_t limit_bps);
+NDM_API void ndm_speed_limit_reset(int64_t download_id);
+NDM_API int32_t ndm_retry_next_delay_ms(int64_t download_id, int32_t max_retries);
+NDM_API void ndm_retry_reset(int64_t download_id);
+NDM_API int64_t ndm_effective_speed_limit_bps(int32_t item_limit_kb, int32_t global_limit_kb);
+// Native per-queue scheduling primitives. Queue 0 is the default queue.
+NDM_API int32_t ndm_queue_add(int64_t queue_id, int64_t download_id);
+NDM_API int32_t ndm_queue_remove(int64_t queue_id, int64_t download_id);
+NDM_API int32_t ndm_queue_move(int64_t queue_id, int64_t download_id, int32_t offset);
+NDM_API int64_t ndm_queue_start_next(int64_t queue_id, int32_t max_active);
+NDM_API int32_t ndm_queue_finish(int64_t queue_id, int64_t download_id);
+NDM_API int32_t ndm_queue_set_running(int64_t queue_id, int32_t running);
+NDM_API int32_t ndm_queue_active_count(int64_t queue_id);
+NDM_API int32_t ndm_queue_item_count(int64_t queue_id);
+NDM_API int32_t ndm_queue_save_snapshot(const char* path, int64_t queue_id, int32_t max_active, int32_t running, const int64_t* ids, int32_t count);
+NDM_API int32_t ndm_queue_load_snapshot(const char* path, int64_t* queue_id, int32_t* max_active, int32_t* running, int64_t* ids, int32_t capacity);
+// days_mask uses Monday as bit 0 through Sunday as bit 6; returns the next
+// local-time occurrence as epoch milliseconds, or a negative error.
+NDM_API int64_t ndm_schedule_next_epoch_ms(int64_t now_epoch_ms, int32_t days_mask, int32_t hour, int32_t minute);
+NDM_API int64_t ndm_part_remaining_safe(int64_t current, int64_t safe_zone);
+NDM_API int32_t ndm_part_extend_safe_zone(int64_t current, int64_t part_to, int32_t blind_part, int64_t safe_zone, int64_t* out_safe_zone);
+NDM_API int32_t ndm_calc_percent(int64_t proceeded, int64_t content_length);
+NDM_API int64_t ndm_parse_last_modified_ms(const char* header_value);
+NDM_API int32_t ndm_replace_extension(const char* filename, const char* extension, int32_t append_if_missing, char* out, size_t out_capacity);
+// OG PartDownloader policy: 0=no retry, 1=retry, 2=critical stop. error_kind 1=cancellation, 2=critical validation, 3=noncritical validation, 4=HTTP response, 5=other.
+NDM_API int32_t ndm_part_retry_action(int32_t error_kind, int32_t http_code, int32_t tries, int32_t max_tries);
+NDM_API int32_t ndm_part_validate_response(int32_t strict_mode, int64_t expected_length, int64_t actual_length, int32_t has_content_range, int64_t range_start, int64_t requested_start);
+NDM_API int64_t ndm_googlevideo_chunk_end(const char* url, int64_t current, int64_t part_to, int32_t blind_part);
+NDM_API int32_t ndm_exception_describe(int32_t kind, int64_t first_number, int64_t second_number, int32_t http_code, const char* first_text, const char* second_text, char* message, size_t message_capacity, int32_t* critical);
+NDM_API int32_t ndm_path_is_duplicate(const char* target_path, const char* folder, const char* filename);
+NDM_API int32_t ndm_duplicate_strategy_or_default(int32_t strategy);
+NDM_API int32_t ndm_create_sparse_file(const char* path);
+NDM_API int32_t ndm_can_create_sparse_file(const char* path);
+NDM_API int32_t ndm_get_extension(const char* filename, char* out, size_t capacity);
+NDM_API int32_t ndm_numbered_candidate(const char* path, int64_t index, char* out, size_t capacity);
+NDM_API int64_t ndm_disk_remaining_bytes(const char* path);
+NDM_API int32_t ndm_swap_i64(int64_t* values, int32_t count, int32_t first, int32_t second);
+NDM_API int64_t ndm_interval_next_deadline_ms(int64_t now_ms, int64_t interval_ms);
+NDM_API int32_t ndm_keyed_lock_acquire(const char* key);
+NDM_API int32_t ndm_keyed_lock_release(const char* key);
+NDM_API int32_t ndm_log_message(int32_t level, const char* tag, const char* message);
+// ExceptionUtils categories: 0=ordinary, 1=cancellation, 2=interrupted IO, 3=network, 4=response error.
+NDM_API int32_t ndm_classify_exception(int32_t source_kind, int32_t http_code);
+NDM_API int32_t ndm_http_response_info(int32_t status_code, const char* request_url, const char* response_headers_lines, int32_t* is_success, int64_t* content_length, int64_t* total_length, int32_t* resume_support, int32_t* requires_auth, int32_t* require_basic_auth, int32_t* is_web_page, char* filename, size_t filename_capacity);
+NDM_API int32_t ndm_dest_writer_open(const char* path, int64_t seek_position, int32_t truncate_file, int64_t* out_handle);
+NDM_API int64_t ndm_dest_writer_write(int64_t handle, const uint8_t* bytes, size_t length);
+NDM_API int32_t ndm_dest_writer_flush(int64_t handle);
+NDM_API int32_t ndm_dest_writer_close(int64_t handle);
+// Android HTTP transport adapter. Writes response bytes to dest_path and
+// returns 0 on transport success; HTTP status and byte count are out params.
+NDM_API int32_t ndm_http_get_to_file(
+    int64_t download_id,
+    const char* url,
+    const char* headers_lines,
+    const char* dest_path,
+    int64_t range_start,
+    int64_t range_end,
+    int64_t speed_limit_bps,
+    int32_t append,
+    int32_t* http_status,
+    int64_t* bytes_written
+);
+NDM_API void ndm_http_cancel(int64_t download_id);
+NDM_API int64_t ndm_file_size_bytes(const char* file_path);
+
 // Fast POSIX stat() regular file existence check (OG RemovedDownloadsFromDiskTracker.kt).
 // Returns 1 if file exists, 0 otherwise.
 NDM_API int32_t ndm_file_exists_on_disk(const char* file_path);
@@ -340,6 +434,21 @@ NDM_API int32_t ndm_favicon_url_for_page(
     char* out_url,
     size_t out_len
 );
+
+// V4 category and per-host C bridge. JSON functions validate and atomically
+// persist the same category record format used by CategoryFileStorage.
+NDM_API int32_t ndm_categories_validate_json(const char* categories_json);
+NDM_API int32_t ndm_categories_write_json(const char* path, const char* categories_json);
+NDM_API int32_t ndm_categories_read_json(const char* path, char* out_json, size_t out_capacity);
+NDM_API int32_t ndm_category_accepts(const char* filename, const char* url,
+    const char* file_types_lines, const char* url_patterns_lines);
+// Returns the matching settings line index (literal patterns rank first), -1 if none.
+NDM_API int32_t ndm_per_host_settings_match(const char* host, const char* host_patterns_lines);
+
+typedef void (*ndm_completion_callback)(int32_t event_kind, int64_t object_id, void* user_data);
+// event_kind 1=download complete, 2=queue empty, 3=queue end time reached.
+NDM_API void ndm_set_completion_callback(ndm_completion_callback callback, void* user_data);
+NDM_API void ndm_dispatch_completion_event(int32_t event_kind, int64_t object_id);
 
 #ifdef __cplusplus
 }

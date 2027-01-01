@@ -22,6 +22,33 @@ jobs:
       - name: Set up Gradle Cache
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Cache Android NDK r28c
+        uses: actions/cache@v4
+        with:
+          path: /usr/local/lib/android/sdk/ndk/28.2.13676358
+          key: ${{ runner.os }}-android-ndk-r28c-28.2.13676358-v1
+
+      - name: Ensure Android NDK r28c is installed
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          NDK_VERSION="28.2.13676358"
+          NDK_DIR="$SDK_ROOT/ndk/$NDK_VERSION"
+          if [ ! -d "$NDK_DIR" ]; then
+            SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+            if [ ! -x "$SDKMANAGER" ]; then
+              SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager -print -quit)
+            fi
+            if [ -z "${SDKMANAGER:-}" ] || [ ! -x "$SDKMANAGER" ]; then
+              echo "Android sdkmanager was not found under $SDK_ROOT"
+              exit 1
+            fi
+            "$SDKMANAGER" --install "ndk;$NDK_VERSION"
+          fi
+          echo "Using Android NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -52,12 +79,14 @@ jobs:
           mkdir -p "$KDIR" flutter_app/android/app/src/main/res/xml
           cp android_glue/MainActivity.kt "$KDIR/MainActivity.kt"
           cp android_glue/DownloadForegroundService.kt "$KDIR/DownloadForegroundService.kt"
+          cp android_glue/NativeEngineBridge.kt "$KDIR/NativeEngineBridge.kt"
           cp android_glue/BootReceiver.kt "$KDIR/BootReceiver.kt"
           cp android_glue/YtDlpBridge.kt "$KDIR/YtDlpBridge.kt"
           cp android_glue/FfmpegBridge.kt "$KDIR/FfmpegBridge.kt"
           cp android_glue/NdmAdBlocker.kt "$KDIR/NdmAdBlocker.kt"
           cp android_glue/NdmNativeWebView.kt "$KDIR/NdmNativeWebView.kt"
           cp android_glue/file_paths.xml flutter_app/android/app/src/main/res/xml/file_paths.xml
+          cp -R android_glue/res/. flutter_app/android/app/src/main/res/
 
           # Patch AndroidManifest.xml with permissions, FileProvider, ForegroundService, BootReceiver, BrowserAlias, and ACTION_SEND
           python3 - <<'PYEOF'
@@ -96,6 +125,8 @@ jobs:
                   android:enabled="true"
                   android:exported="true"
                   android:label="NDM Browser"
+                  android:icon="@mipmap/ic_browser_launcher"
+                  android:roundIcon="@mipmap/ic_browser_launcher_round"
                   android:targetActivity=".MainActivity">
                   <intent-filter>
                       <action android:name="android.intent.action.MAIN"/>
@@ -141,6 +172,8 @@ jobs:
           # Ensure minSdk >= 24 for youtubedl-android & ffmpeg-kit
           txt = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", txt)
           txt = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 24", txt)
+          txt = re.sub(r"ndkVersion\s*=\s*flutter\.ndkVersion", 'ndkVersion = "28.2.13676358"', txt)
+          txt = re.sub(r"ndkVersion\s+flutter\.ndkVersion", 'ndkVersion "28.2.13676358"', txt)
 
           if "youtubedl-android" not in txt:
               if target == kts:
@@ -182,9 +215,9 @@ jobs:
       - name: Build C++20 native engine (arm64-v8a)
         shell: bash
         run: |
-          NDK_DIR=$(find /usr/local/lib/android/sdk/ndk -maxdepth 1 -mindepth 1 -type d | sort -V | tail -n 1)
-          if [ -z "$NDK_DIR" ]; then
-            echo "No preinstalled NDK found in /usr/local/lib/android/sdk/ndk"
+          NDK_DIR="${ANDROID_NDK_HOME:-/usr/local/lib/android/sdk/ndk/28.2.13676358}"
+          if [ ! -f "$NDK_DIR/build/cmake/android.toolchain.cmake" ]; then
+            echo "Android NDK r28c is missing at $NDK_DIR"
             exit 1
           fi
           echo "Using NDK: $NDK_DIR"

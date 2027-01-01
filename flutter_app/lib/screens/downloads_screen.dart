@@ -18,7 +18,6 @@ class DownloadsScreen extends StatefulWidget {
   final String totalSpeedLabel;
   final VoidCallback onOpenAddMenu;
   final VoidCallback onOpenBrowser;
-  final VoidCallback onOpenSettings;
   final VoidCallback onStopAll;
   final void Function(String mode) onDeleteBulkMode;
   final void Function(DemoDownload item) onTogglePause;
@@ -34,7 +33,6 @@ class DownloadsScreen extends StatefulWidget {
     required this.totalSpeedLabel,
     required this.onOpenAddMenu,
     required this.onOpenBrowser,
-    required this.onOpenSettings,
     required this.onStopAll,
     required this.onDeleteBulkMode,
     required this.onTogglePause,
@@ -261,14 +259,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         builder: (_) => FileChecksumScreen(items: widget.downloads),
                       ),
                     );
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.settings_outlined, color: p.textPrimary),
-                  title: const Text('Settings'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    widget.onOpenSettings();
                   },
                 ),
               ],
@@ -532,7 +522,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        '${item.totalLabel} • ${item.speedLabel}',
+                                        '${item.downloadedLabel} / ${item.totalLabel} • ${item.speedLabel}',
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(color: p.textSecondary, fontSize: 11.5),

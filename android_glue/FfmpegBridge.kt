@@ -19,14 +19,15 @@ object FfmpegBridge {
                 val args = arrayOf(
                     "-timelimit", timeoutSeconds,
                     "-y",
-                    "-fflags", "+genpts",
-                    "-avoid_negative_ts", "make_zero",
+                    "-fflags", "+genpts+discardcorrupt",
+                    "-dts_delta_threshold", "1",
                     "-i", inputPath,
                     "-map", "0:v:0?",
                     "-map", "0:a:0?",
                     "-map", "0:s:0?",
                     "-dn",
                     "-c", "copy",
+                    "-avoid_negative_ts", "make_zero",
                     "-movflags", "+faststart",
                     outputPath,
                 )
@@ -52,11 +53,16 @@ object FfmpegBridge {
                 val args = ArrayList<String>().apply {
                     add("-timelimit"); add(timeoutSeconds)
                     add("-y")
+                    add("-fflags"); add("+genpts+discardcorrupt")
+                    add("-dts_delta_threshold"); add("1")
                     add("-i"); add(videoPath)
+                    add("-fflags"); add("+genpts+discardcorrupt")
+                    add("-dts_delta_threshold"); add("1")
                     add("-i"); add(audioPath)
                     add("-map"); add("0:v:0")
                     add("-map"); add("1:a:0")
                     add("-c"); add("copy")
+                    add("-avoid_negative_ts"); add("make_zero")
                     if (isMp4Output) {
                         add("-movflags"); add("+faststart")
                     }

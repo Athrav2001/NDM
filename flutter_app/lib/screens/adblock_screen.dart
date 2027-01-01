@@ -1,7 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import '../engine/ndm_android_bridge.dart';
 import '../engine/ndm_ffi.dart';
 import '../engine/ndm_storage.dart';
 import '../models/demo_models.dart';
@@ -32,18 +34,145 @@ const String kStarterAdBlockRules = '''
 0.0.0.0 pixel.advertising.com
 ''';
 
+bool _autoUpdatingAdBlockLists = false;
+const int _adBlockUpdateIntervalMs = 7 * 24 * 60 * 60 * 1000;
+
 Future<int> reloadAdBlockEngineFromDisk() async {
   final lists = NdmStorage.loadAdBlockLists();
   NdmFfi.clearAdBlockRules();
   int loaded = NdmFfi.appendAdBlockRules(kStarterAdBlockRules);
+  final hosts = <String>{..._extractBlockedHosts(kStarterAdBlockRules)};
   for (final l in lists) {
     if (!l.enabled || l.url.isEmpty) continue;
     final cached = await NdmStorage.loadAdBlockRuleCache(l.url);
     if (cached != null && cached.isNotEmpty) {
-      loaded = NdmFfi.appendAdBlockRules(cached);
+      loaded += NdmFfi.appendAdBlockRules(cached);
+      hosts.addAll(_extractBlockedHosts(cached));
     }
   }
+  await NdmAndroidBridge.setAdBlockHosts(hosts.toList(growable: false));
+  unawaited(_autoUpdateAdBlockListsIfDue());
   return loaded;
+}
+
+Future<void> _autoUpdateAdBlockListsIfDue() async {
+  if (!NdmStorage.adBlockAutoUpdate || _autoUpdatingAdBlockLists) return;
+  final nowMs = DateTime.now().millisecondsSinceEpoch;
+  final lastUpdateMs = NdmStorage.getDoubleSetting('ndm_adblock_last_sync_epoch', 0).round();
+  if (lastUpdateMs > 0 && nowMs - lastUpdateMs < _adBlockUpdateIntervalMs) return;
+  _autoUpdatingAdBlockLists = true;
+  try {
+    final lists = NdmStorage.loadAdBlockLists();
+    var updated = false;
+    for (final list in lists.where((entry) => entry.enabled && entry.url.isNotEmpty)) {
+      final text = await _fetchAdBlockList(list.url);
+      if (text == null || text.isEmpty) continue;
+      await NdmStorage.saveAdBlockRuleCache(list.url, text);
+      list.rulesCount = _countAdBlockRules(text);
+      final now = DateTime.now();
+      list.lastUpdated = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+      updated = true;
+    }
+    if (updated) {
+      await NdmStorage.saveAdBlockLists(lists);
+      final now = DateTime.now();
+      final label = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+      await NdmStorage.setStringSetting('ndm_adblock_last_sync', label);
+      await NdmStorage.setDoubleSetting('ndm_adblock_last_sync_epoch', now.millisecondsSinceEpoch.toDouble());
+      await _applyCachedAdBlockRules(lists);
+    }
+  } catch (_) {
+    // Leave the existing cache active when an automatic refresh fails.
+  } finally {
+    _autoUpdatingAdBlockLists = false;
+  }
+}
+
+Future<String?> _fetchAdBlockList(String url) async {
+  final uri = Uri.tryParse(url);
+  if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) return null;
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+  if (NdmStorage.ignoreSslCertificates) {
+    client.badCertificateCallback = (_, __, ___) => true;
+  }
+  try {
+    final request = await client.getUrl(uri);
+    final response = await request.close();
+    if (response.statusCode >= 400) {
+      await response.drain<void>();
+      return null;
+    }
+    return await utf8.decodeStream(response);
+  } catch (_) {
+    return null;
+  } finally {
+    client.close(force: true);
+  }
+}
+
+int _countAdBlockRules(String text) => text
+    .split('\n')
+    .map((line) => line.trim())
+    .where((line) => line.isNotEmpty &&
+        !line.startsWith('!') &&
+        !line.startsWith('#') &&
+        !line.startsWith('[') &&
+        !line.contains('##') &&
+        !line.contains('#@#'))
+    .length;
+
+Future<int> _applyCachedAdBlockRules(List<DemoAdBlockList> lists) async {
+  NdmFfi.clearAdBlockRules();
+  var loaded = NdmFfi.appendAdBlockRules(kStarterAdBlockRules);
+  final hosts = <String>{..._extractBlockedHosts(kStarterAdBlockRules)};
+  for (final list in lists) {
+    if (!list.enabled || list.url.isEmpty) continue;
+    final cached = await NdmStorage.loadAdBlockRuleCache(list.url);
+    if (cached == null || cached.isEmpty) continue;
+    loaded += NdmFfi.appendAdBlockRules(cached);
+    hosts.addAll(_extractBlockedHosts(cached));
+  }
+  await NdmAndroidBridge.setAdBlockHosts(hosts.toList(growable: false));
+  return loaded;
+}
+
+Set<String> _extractBlockedHosts(String rules) {
+  final hosts = <String>{};
+  for (final rawLine in rules.split(RegExp(r'\r?\n'))) {
+    var line = rawLine.trim().toLowerCase();
+    if (line.isEmpty || line.startsWith('!') || line.startsWith('#') ||
+        line.startsWith('[') || line.startsWith('@@') ||
+        line.contains('##') || line.contains('#@#')) {
+      continue;
+    }
+
+    final fields = line.split(RegExp(r'\s+'));
+    if (fields.length > 1 &&
+        (fields.first == '0.0.0.0' || fields.first == '127.0.0.1' || fields.first == '::1')) {
+      for (final host in fields.skip(1)) {
+        _addBlockedHost(host, hosts);
+      }
+      continue;
+    }
+
+    if (line.startsWith('||')) {
+      line = line.substring(2).split(RegExp(r'[\^/*?$|]')).first;
+      _addBlockedHost(line, hosts);
+    }
+  }
+  return hosts;
+}
+
+void _addBlockedHost(String rawHost, Set<String> hosts) {
+  var host = rawHost.trim().toLowerCase();
+  if (host.startsWith('www.')) host = host.substring(4);
+  if (host.startsWith('*.')) host = host.substring(2);
+  if (host.length > 253 ||
+      !RegExp(r'^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$')
+          .hasMatch(host)) {
+    return;
+  }
+  hosts.add(host);
 }
 
 class AdBlockScreen extends StatefulWidget {
@@ -149,6 +278,10 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
         : _lastUpdate;
     if (success > 0) {
       await NdmStorage.setStringSetting('ndm_adblock_last_sync', nowLabel);
+      await NdmStorage.setDoubleSetting(
+        'ndm_adblock_last_sync_epoch',
+        DateTime.now().millisecondsSinceEpoch.toDouble(),
+      );
     }
 
     if (!mounted) return;

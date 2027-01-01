@@ -118,6 +118,12 @@ class DemoDownload {
   String pairedAudioUrl;
   String pairedAudioExt;
   String pairedAudioHeaders;
+  String ytDlpPageUrl;
+  String ytDlpFormatId;
+  String ytDlpAudioFormatId;
+  bool ytDlpUsedCookies;
+  String ytDlpInfoJsonPath;
+  bool useYtDlpFallback;
 
   DemoDownload({
     required this.id,
@@ -159,6 +165,12 @@ class DemoDownload {
     this.pairedAudioUrl = '',
     this.pairedAudioExt = 'm4a',
     this.pairedAudioHeaders = '',
+    this.ytDlpPageUrl = '',
+    this.ytDlpFormatId = '',
+    this.ytDlpAudioFormatId = '',
+    this.ytDlpUsedCookies = false,
+    this.ytDlpInfoJsonPath = '',
+    this.useYtDlpFallback = false,
   }) : addedAt = addedAt ?? DateTime.now();
 
   bool get isActiveStage =>
@@ -199,9 +211,9 @@ class DemoDownload {
   String get statusLabel {
     switch (status) {
       case DownloadStatus.downloading:
-        return 'Downloading';
+        return useYtDlpFallback ? 'Downloading video' : 'Downloading';
       case DownloadStatus.audio:
-        return 'Audio';
+        return 'Downloading audio';
       case DownloadStatus.merging:
         return 'Merging';
       case DownloadStatus.retrying:
@@ -235,6 +247,12 @@ class DemoGrabbedMedia {
   final String pairedAudioUrl;
   final String pairedAudioExt;
   final String pairedAudioHeaders;
+  final String pageUrl;
+  final String ytDlpFormatId;
+  final String ytDlpAudioFormatId;
+  final bool ytDlpUsedCookies;
+  final String ytDlpInfoJsonPath;
+  final int partsCount;
 
   const DemoGrabbedMedia({
     required this.title,
@@ -253,6 +271,12 @@ class DemoGrabbedMedia {
     this.pairedAudioUrl = '',
     this.pairedAudioExt = 'm4a',
     this.pairedAudioHeaders = '',
+    this.pageUrl = '',
+    this.ytDlpFormatId = '',
+    this.ytDlpAudioFormatId = '',
+    this.ytDlpUsedCookies = false,
+    this.ytDlpInfoJsonPath = '',
+    this.partsCount = 0,
   });
 
   String get streamBadge {

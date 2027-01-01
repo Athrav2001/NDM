@@ -12,6 +12,7 @@
 #include <string>
 #include <unordered_set>
 #include <vector>
+#include <ctime>
 
 namespace {
 
@@ -178,6 +179,57 @@ NDM_API int32_t ndm_split_part_midpoint(
     *out_reduced_to = safe_zone_to_end;
     *out_new_from = safe_zone_to_end + 1;
     return 1;
+}
+
+NDM_API int64_t ndm_part_remaining_safe(int64_t current, int64_t safe_zone) {
+    if (current > safe_zone) return 0;
+    if (safe_zone == INT64_MAX) return INT64_MAX;
+    return safe_zone + 1 - current;
+}
+
+NDM_API int32_t ndm_part_extend_safe_zone(int64_t current, int64_t part_to, int32_t blind_part, int64_t safe_zone, int64_t* out_safe_zone) {
+    if (!out_safe_zone) return -1;
+    const int64_t remaining = blind_part ? INT64_MAX : (part_to < current ? part_to - current + 1 : part_to - current + 1);
+    if (remaining == 0) { *out_safe_zone = safe_zone; return 0; }
+    const int64_t advance = std::min<int64_t>(remaining, kSafeZoneSize);
+    const int64_t candidate = safe_zone > INT64_MAX - advance ? INT64_MAX : safe_zone + advance;
+    *out_safe_zone = blind_part ? candidate : std::min(candidate, part_to);
+    return *out_safe_zone != safe_zone ? 1 : 0;
+}
+
+NDM_API int32_t ndm_calc_percent(int64_t proceeded, int64_t content_length) {
+    if (content_length == 0) return 0;
+    const long double percentage = (static_cast<long double>(proceeded) / static_cast<long double>(content_length)) * 100.0L;
+    if (percentage >= static_cast<long double>(INT32_MAX)) return INT32_MAX;
+    if (percentage <= static_cast<long double>(INT32_MIN)) return INT32_MIN;
+    return static_cast<int32_t>(percentage);
+}
+
+NDM_API int64_t ndm_parse_last_modified_ms(const char* header_value) {
+    if (!header_value) return -1;
+    std::tm parsed{};
+    char* end = strptime(header_value, "%a, %d %b %Y %H:%M:%S %Z", &parsed);
+    if (!end || *end != '\0') return -1;
+    const std::time_t value = timegm(&parsed);
+    if (value < 0) return -1;
+    return static_cast<int64_t>(value) * 1000;
+}
+
+NDM_API int32_t ndm_replace_extension(const char* filename, const char* extension, int32_t append_if_missing, char* out, size_t out_capacity) {
+    if (!filename || !extension || !out || out_capacity == 0) return -1;
+    std::string name(filename);
+    const auto slash = name.find_last_of("/\\");
+    const auto dot = name.find_last_of('.');
+    const bool has_extension = dot != std::string::npos && (slash == std::string::npos || dot > slash + 0) && dot + 1 < name.size();
+    if (!has_extension) {
+        if (!append_if_missing) return write_cstr(name, out, out_capacity);
+        name += ".";
+        name += extension;
+    } else {
+        name.resize(dot + 1);
+        name += extension;
+    }
+    return write_cstr(name, out, out_capacity);
 }
 
 NDM_API int32_t ndm_incomplete_part_filename(

@@ -150,6 +150,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   int _nextId = 100;
   late final List<DemoDownload> _downloads;
   late final NdmDownloadManager _manager;
+  final ValueNotifier<int> _downloadUpdates = ValueNotifier<int>(0);
   List<({String label, String url})> _liveBrowserLinks = [];
   String? _pendingBrowserUrl;
 
@@ -162,7 +163,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     }
     _manager = NdmDownloadManager(
       onUpdate: () {
-        if (mounted) setState(() {});
+        if (mounted) {
+          _downloadUpdates.value++;
+          setState(() {});
+        }
         NdmStorage.saveDownloads(_downloads);
       },
       onCompleted: (item) {
@@ -170,17 +174,23 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Finished: ${item.name}'),
-            action: SnackBarAction(
-              label: 'Open',
-              onPressed: () => NdmAndroidBridge.openFile(item.fullPath),
-            ),
+            duration: const Duration(seconds: 2),
           ),
         );
       },
     );
+    _manager.restoreQueueSnapshots(_downloads);
     _manager.refreshMissingStatus(_downloads);
 
     NdmAndroidBridge.setEventHandler(
+      onBrowserLaunch: () {
+        if (!mounted) return;
+        setState(() => _tab = 1);
+      },
+      onHomeLaunch: () {
+        if (!mounted) return;
+        setState(() => _tab = 0);
+      },
       onSharedUrl: (url) {
         if (!mounted) return;
         _openAddSheet(initialUrl: url);
@@ -188,6 +198,9 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       onNotificationPauseAll: _pauseAll,
       onNotificationStopAll: _pauseAll,
     );
+    NdmAndroidBridge.isBrowserLauncherIntent().then((openBrowser) {
+      if (openBrowser && mounted) setState(() => _tab = 1);
+    });
 
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final shared = await NdmAndroidBridge.getInitialSharedUrl();
@@ -200,6 +213,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   @override
   void dispose() {
     _manager.pauseAll();
+    _downloadUpdates.dispose();
     NdmStorage.saveDownloads(_downloads);
     super.dispose();
   }
@@ -286,21 +300,24 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DownloadDetailSheet(
-        item: item,
-        onTogglePause: () {
-          if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
-            _manager.startDownload(item);
-          } else if (item.status != DownloadStatus.completed) {
-            _manager.pauseDownload(item.id);
-          }
-        },
-        onRemove: () => _removeItem(item, false),
-        onRename: () {},
-        onChanged: () {
-          if (mounted) setState(() {});
-          NdmStorage.saveDownloads(_downloads);
-        },
+      builder: (_) => ValueListenableBuilder<int>(
+        valueListenable: _downloadUpdates,
+        builder: (context, _, __) => DownloadDetailSheet(
+          item: item,
+          onTogglePause: () {
+            if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
+              _manager.startDownload(item);
+            } else if (item.status != DownloadStatus.completed) {
+              _manager.pauseDownload(item.id);
+            }
+          },
+          onRemove: () => _removeItem(item, false),
+          onRename: () {},
+          onChanged: () {
+            if (mounted) setState(() {});
+            NdmStorage.saveDownloads(_downloads);
+          },
+        ),
       ),
     );
   }
@@ -309,6 +326,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     bool initialBatch = false,
     String initialUrl = '',
     String initialName = '',
+    DemoGrabbedMedia? grabbedMedia,
   }) {
     showModalBottomSheet(
       context: context,
@@ -318,6 +336,8 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         initialBatch: initialBatch,
         initialUrl: initialUrl,
         initialName: initialName,
+        initialThreads: grabbedMedia?.source == 'yt-dlp' ? 1 : null,
+        grabbedMedia: grabbedMedia,
         onOpenInBrowser: (url) {
           setState(() {
             _pendingBrowserUrl = url;
@@ -333,6 +353,8 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     final urls = (payload.isBatch && payload.batchUrls != null && payload.batchUrls!.isNotEmpty)
         ? payload.batchUrls!
         : [payload.url];
+    final grabbed = payload.grabbedMedia;
+    final useYtDlp = !payload.isBatch && grabbed?.source == 'yt-dlp';
 
     // Duplicate strategy 3: Update link of matching filename; 4: Show downloaded file
     if (!payload.isBatch && payload.duplicateStrategy == 3) {
@@ -373,18 +395,18 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         final item = DemoDownload(
           id: _nextId++,
           name: derived,
-          url: u,
+          url: useYtDlp && grabbed!.pageUrl.isNotEmpty ? grabbed.pageUrl : u,
           kind: isHls ? 'HLS' : 'HTTP',
           status: DownloadStatus.downloading,
           category: guessCategory(derived),
           categoryLabel: payload.categoryName,
           progress: 0.0,
-          sizeBytes: 0,
+          sizeBytes: useYtDlp ? grabbed!.sizeBytes : 0,
           downloadedLabel: '0 B',
           totalLabel: '—',
           speedLabel: 'Connecting…',
           etaLabel: '—',
-          threads: payload.threads,
+          threads: useYtDlp ? 1 : payload.threads,
           folder: payload.folder,
           speedLimitKb: payload.extraConfig.speedLimitKb,
           userAgent: payload.extraConfig.userAgent,
@@ -395,6 +417,16 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           expectedChecksum: payload.extraConfig.checksumValue,
           duplicateStrategy: payload.duplicateStrategy,
           useFfmpegMp4Conversion: payload.extraConfig.useFfmpegMp4Conversion,
+          headersRaw: useYtDlp ? grabbed!.headersRaw : '',
+          pairedAudioUrl: useYtDlp ? grabbed!.pairedAudioUrl : '',
+          pairedAudioExt: useYtDlp ? grabbed!.pairedAudioExt : 'm4a',
+          pairedAudioHeaders: useYtDlp ? grabbed!.pairedAudioHeaders : '',
+          ytDlpPageUrl: useYtDlp ? grabbed!.pageUrl : '',
+          ytDlpFormatId: useYtDlp ? grabbed!.ytDlpFormatId : '',
+          ytDlpAudioFormatId: useYtDlp ? grabbed!.ytDlpAudioFormatId : '',
+          ytDlpUsedCookies: useYtDlp && grabbed!.ytDlpUsedCookies,
+          ytDlpInfoJsonPath: useYtDlp ? grabbed!.ytDlpInfoJsonPath : '',
+          useYtDlpFallback: useYtDlp,
           parts: const [],
         );
         firstAdded ??= item;
@@ -414,11 +446,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   }
 
   void _addGrabbedMediaReal(DemoGrabbedMedia media) {
-    final lowerName = media.title.toLowerCase();
-    final ext = media.format == 'HLS'
-        ? 'ts'
-        : media.format.toLowerCase();
-    final fileName = lowerName.contains('.') ? media.title : '${media.title}.$ext';
+    final fileName = _grabbedMediaFileName(media);
     final isHls = media.format == 'HLS' || media.url.toLowerCase().contains('.m3u8');
 
     final item = DemoDownload(
@@ -432,21 +460,58 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           : (media.group == 'Files' ? MediaCategory.archives : MediaCategory.videos),
       categoryLabel: media.group,
       progress: 0.0,
-      sizeBytes: 0,
+      sizeBytes: media.sizeBytes,
       downloadedLabel: '0 B',
-      totalLabel: '—',
+      totalLabel: media.sizeBytes > 0 ? formatBytes(media.sizeBytes) : 'Unknown',
       speedLabel: 'Connecting…',
       etaLabel: '—',
-      threads: NdmStorage.defaultThreads,
+      threads: media.source == 'yt-dlp' ? 1 : NdmStorage.defaultThreads,
       folder: NdmStorage.defaultFolder,
       headersRaw: media.headersRaw,
       pairedAudioUrl: media.pairedAudioUrl,
       pairedAudioExt: media.pairedAudioExt,
       pairedAudioHeaders: media.pairedAudioHeaders,
+      ytDlpPageUrl: media.pageUrl,
+      ytDlpFormatId: media.ytDlpFormatId,
+      ytDlpAudioFormatId: media.ytDlpAudioFormatId,
+      ytDlpUsedCookies: media.ytDlpUsedCookies,
+      ytDlpInfoJsonPath: media.ytDlpInfoJsonPath,
+      useYtDlpFallback: media.source == 'yt-dlp',
       parts: const [],
     );
     _downloads.insert(0, item);
     _manager.startDownload(item);
+  }
+
+  String _grabbedMediaFileName(DemoGrabbedMedia media) {
+    final title = media.title.trim();
+    final format = media.format.trim().toLowerCase();
+    final urlExt = Uri.tryParse(media.url)?.pathSegments.lastOrNull;
+    final urlSuffix = (urlExt != null && urlExt.contains('.'))
+        ? urlExt.split('.').last.toLowerCase()
+        : '';
+    final titleSuffix = RegExp(r'\.([a-zA-Z0-9]{1,8})$').firstMatch(title)?.group(1)?.toLowerCase() ?? '';
+    var extension = switch (format) {
+      'hls' => 'ts',
+      'mp4' || 'm4v' || 'webm' || 'mkv' || 'mov' || 'mp3' || 'm4a' || 'aac' || 'flac' || 'ogg' || 'apk' || 'zip' || 'rar' || '7z' || 'pdf' => format,
+      _ => urlSuffix.isNotEmpty ? urlSuffix : titleSuffix,
+    };
+    if (extension.isEmpty) extension = media.group == 'Audio' ? 'm4a' : 'bin';
+
+    var stem = title.replaceFirst(RegExp(r'\s*\[[^\]]+\]\s*$'), '').trim();
+    stem = stem.replaceFirst(RegExp(r'[_ ]\d{3,4}[x×]\d{3,4}\s*$'), '').trim();
+    if (stem.isEmpty) stem = 'download';
+    if (stem.toLowerCase().endsWith('.$extension')) {
+      stem = stem.substring(0, stem.length - extension.length - 1);
+    } else {
+      stem = stem.replaceFirst(RegExp(r'\.[a-zA-Z0-9]{1,8}$'), '');
+    }
+
+    final isVideo = media.group == 'Video' || media.group == 'Streams';
+    final resolution = RegExp(r'\d{3,4}\s*[x×]\s*\d{3,4}')
+        .firstMatch(media.quality)?.group(0)?.replaceAll(RegExp(r'\s+'), '').replaceAll('×', 'x');
+    final prefix = isVideo && resolution != null ? '$resolution ' : '';
+    return '$prefix$stem.$extension';
   }
 
   void _removeItem(DemoDownload item, bool deleteFile) {
@@ -461,6 +526,11 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     }
     setState(() => _downloads.remove(item));
     NdmStorage.saveDownloads(_downloads);
+  }
+
+  void _handleSystemBack(bool didPop) {
+    if (didPop || _tab == 0 || _tab == 1 || !mounted) return;
+    setState(() => _tab = 0);
   }
 
   void _handleBulkDelete(String mode) {
@@ -504,7 +574,6 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           totalSpeedLabel: _manager.totalSpeedLabel(_downloads),
           onOpenAddMenu: _openAddMenu,
           onOpenBrowser: () => setState(() => _tab = 1),
-          onOpenSettings: () => setState(() => _tab = 2),
           onStopAll: _pauseAll,
           onDeleteBulkMode: _handleBulkDelete,
           onTogglePause: (item) {
@@ -557,15 +626,14 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           onOpenUrlHandled: () => setState(() => _pendingBrowserUrl = null),
           onLiveLinksChanged: (links) => _liveBrowserLinks = links,
           onDownloadGrabbed: (media) {
-            final lowerName = media.title.toLowerCase();
-            final ext = media.format == 'HLS' ? 'ts' : media.format.toLowerCase();
-            final fileName = lowerName.contains('.') ? media.title : '${media.title}.$ext';
+            final fileName = _grabbedMediaFileName(media);
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted) return;
               _openAddSheet(
                 initialBatch: false,
                 initialUrl: media.url,
                 initialName: fileName,
+                grabbedMedia: media,
               );
             });
           },
@@ -591,9 +659,12 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         ),
     };
 
-    return Scaffold(
-      extendBody: true,
-      body: Stack(
+    return PopScope(
+      canPop: _tab == 0,
+      onPopInvokedWithResult: (didPop, result) => _handleSystemBack(didPop),
+      child: Scaffold(
+        extendBody: true,
+        body: Stack(
         children: [
           if (p.isGlass) ...[
             Positioned(
@@ -647,6 +718,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
               ),
             ),
         ],
+      ),
       ),
     );
   }
@@ -705,7 +777,7 @@ class _FloatingPillNav extends StatelessWidget {
                   child: Icon(Icons.add_rounded, color: p.onPrimary, size: 24),
                 ),
               ),
-              _slot(p, 2, Icons.menu_rounded, 'Menu'),
+              _slot(p, 2, Icons.settings_outlined, 'Settings'),
             ],
           ),
         ),

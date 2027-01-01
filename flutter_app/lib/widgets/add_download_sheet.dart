@@ -53,6 +53,7 @@ class AddDownloadPayload {
   final ExtraConfigData extraConfig;
   final bool isBatch;
   final List<String>? batchUrls;
+  final DemoGrabbedMedia? grabbedMedia;
 
   const AddDownloadPayload({
     required this.url,
@@ -65,6 +66,7 @@ class AddDownloadPayload {
     required this.extraConfig,
     required this.isBatch,
     this.batchUrls,
+    this.grabbedMedia,
   });
 }
 
@@ -72,6 +74,8 @@ class AddDownloadSheet extends StatefulWidget {
   final bool initialBatch;
   final String initialUrl;
   final String initialName;
+  final int? initialThreads;
+  final DemoGrabbedMedia? grabbedMedia;
   final ValueChanged<AddDownloadPayload> onAdd;
   final ValueChanged<String>? onOpenInBrowser;
 
@@ -82,6 +86,8 @@ class AddDownloadSheet extends StatefulWidget {
     this.initialBatch = false,
     this.initialUrl = '',
     this.initialName = '',
+    this.initialThreads,
+    this.grabbedMedia,
   });
 
   @override
@@ -128,7 +134,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
     _recentFolders = NdmStorage.loadRecentFolders();
     _selectedFolder = NdmStorage.defaultFolder;
     _selectedCategory = _categories.isNotEmpty ? _categories.first.name : 'General';
-    final defThreads = NdmStorage.defaultThreads;
+    final defThreads = widget.initialThreads ?? NdmStorage.defaultThreads;
     _threads = defThreads.toDouble();
     _extraConfig = ExtraConfigData(threads: defThreads);
 
@@ -149,17 +155,39 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
     final probeName = name.trim().isNotEmpty
         ? name.trim()
         : url.trim().split('/').last.split('?').first;
-    final matched = NdmFfi.matchCategory(
-      probeName,
-      url.trim(),
-      NdmStorage.buildCategoryExtMapLines(),
-    );
-    if (matched != null) {
-      final rule = NdmStorage.findCategoryByName(matched);
-      if (rule != null) {
-        _selectedCategory = rule.name;
-        _selectedFolder = rule.defaultFolder;
+    StoredCategoryRule? rule;
+    if (NdmFfi.isLoaded) {
+      for (final candidate in _categories) {
+        final fileTypes = candidate.fileTypes
+            .split(RegExp(r'[\s,;]+'))
+            .where((value) => value.isNotEmpty)
+            .toList();
+        final urlPatterns = candidate.urlPatterns
+            .split(RegExp(r'[\n\r,;]+'))
+            .map((value) => value.trim())
+            .where((value) => value.isNotEmpty)
+            .toList();
+        if (NdmFfi.categoryAccepts(
+          filename: probeName,
+          url: url.trim(),
+          fileTypes: fileTypes,
+          urlPatterns: urlPatterns,
+        )) {
+          rule = candidate;
+          break;
+        }
       }
+    } else {
+      final matched = NdmFfi.matchCategory(
+        probeName,
+        url.trim(),
+        NdmStorage.buildCategoryExtMapLines(),
+      );
+      if (matched != null) rule = NdmStorage.findCategoryByName(matched);
+    }
+    if (rule != null) {
+      _selectedCategory = rule.name;
+      _selectedFolder = rule.defaultFolder;
     }
   }
 
@@ -705,26 +733,37 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                 ),
               ],
               const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text('Connections (Threads)',
-                      style: TextStyle(color: p.textSecondary, fontSize: 13)),
-                  NeoBadge(label: '${_threads.round()}x', color: p.accentBright),
-                ],
-              ),
-              Slider(
-                value: _threads,
-                min: 1,
-                max: 32,
-                divisions: 31,
-                onChanged: (v) {
-                  setState(() {
-                    _threads = v;
-                    _extraConfig.threads = v.round();
-                  });
-                },
-              ),
+              if (widget.grabbedMedia?.source == 'yt-dlp')
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('yt-dlp connections',
+                        style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                    NeoBadge(label: '1x', color: p.accentBright),
+                  ],
+                )
+              else ...[
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Connections (Threads)',
+                        style: TextStyle(color: p.textSecondary, fontSize: 13)),
+                    NeoBadge(label: '${_threads.round()}x', color: p.accentBright),
+                  ],
+                ),
+                Slider(
+                  value: _threads,
+                  min: 1,
+                  max: 32,
+                  divisions: 31,
+                  onChanged: (v) {
+                    setState(() {
+                      _threads = v;
+                      _extraConfig.threads = v.round();
+                    });
+                  },
+                ),
+              ],
               const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
@@ -748,6 +787,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                         extraConfig: _extraConfig,
                         isBatch: _isBatch,
                         batchUrls: batch,
+                        grabbedMedia: widget.grabbedMedia,
                       ),
                     );
                     Navigator.pop(context);

@@ -1,5 +1,6 @@
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
@@ -227,6 +228,22 @@ typedef _AesDecryptFileDart = int Function(
   ffi.Pointer<ffi.Uint8> key,
   ffi.Pointer<ffi.Uint8> iv,
 );
+typedef _AesDecryptC = ffi.Int64 Function(
+  ffi.Pointer<ffi.Uint8> data,
+  ffi.Size dataLength,
+  ffi.Pointer<ffi.Uint8> key,
+  ffi.Pointer<ffi.Uint8> iv,
+  ffi.Pointer<ffi.Uint8> outData,
+  ffi.Int32 unpadPkcs7,
+);
+typedef _AesDecryptDart = int Function(
+  ffi.Pointer<ffi.Uint8> data,
+  int dataLength,
+  ffi.Pointer<ffi.Uint8> key,
+  ffi.Pointer<ffi.Uint8> iv,
+  ffi.Pointer<ffi.Uint8> outData,
+  int unpadPkcs7,
+);
 
 typedef _AdBlockExC = ffi.Int32 Function(
   ffi.Pointer<Utf8> requestUrl,
@@ -322,6 +339,165 @@ typedef _AtomicWriteDart = int Function(
   ffi.Pointer<ffi.Uint8> content,
   int contentLen,
 );
+
+typedef _ReadFileC = ffi.Int64 Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> outContent,
+  ffi.Size outCapacity,
+);
+typedef _ReadFileDart = int Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> outContent,
+  int outCapacity,
+);
+
+typedef _AppendFileC = ffi.Int32 Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> content,
+  ffi.Size contentLen,
+);
+typedef _AppendFileDart = int Function(
+  ffi.Pointer<Utf8> filePath,
+  ffi.Pointer<ffi.Uint8> content,
+  int contentLen,
+);
+typedef _DeleteFileC = ffi.Int32 Function(ffi.Pointer<Utf8> filePath);
+typedef _DeleteFileDart = int Function(ffi.Pointer<Utf8> filePath);
+typedef _SchedulerStartC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 maxActive);
+typedef _SchedulerStartDart = int Function(int id, int maxActive);
+typedef _SchedulerFinishC = ffi.Int64 Function(ffi.Int64 id);
+typedef _SchedulerFinishDart = int Function(int id);
+typedef _SchedulerCancelC = ffi.Int32 Function(
+  ffi.Int64 id,
+  ffi.Pointer<ffi.Int64> promotedId,
+);
+typedef _SchedulerCancelDart = int Function(int id, ffi.Pointer<ffi.Int64> promotedId);
+typedef _SchedulerActiveC = ffi.Int32 Function(ffi.Int64 id);
+typedef _SchedulerActiveDart = int Function(int id);
+typedef _SchedulerCountC = ffi.Int32 Function();
+typedef _SchedulerCountDart = int Function();
+typedef _SpeedLimitC = ffi.Int32 Function(ffi.Int64 id, ffi.Int64 chunkBytes, ffi.Int64 limitBps);
+typedef _SpeedLimitDart = int Function(int id, int chunkBytes, int limitBps);
+typedef _SpeedLimitResetC = ffi.Void Function(ffi.Int64 id);
+typedef _SpeedLimitResetDart = void Function(int id);
+typedef _RetryNextC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 maxRetries);
+typedef _RetryNextDart = int Function(int id, int maxRetries);
+typedef _RetryResetC = ffi.Void Function(ffi.Int64 id);
+typedef _RetryResetDart = void Function(int id);
+typedef _EffectiveLimitC = ffi.Int64 Function(ffi.Int32 itemLimitKb, ffi.Int32 globalLimitKb);
+typedef _EffectiveLimitDart = int Function(int itemLimitKb, int globalLimitKb);
+typedef _HttpGetC = ffi.Int32 Function(
+  ffi.Int64 downloadId,
+  ffi.Pointer<Utf8> url,
+  ffi.Pointer<Utf8> headersLines,
+  ffi.Pointer<Utf8> destPath,
+  ffi.Int64 rangeStart,
+  ffi.Int64 rangeEnd,
+  ffi.Int64 speedLimitBps,
+  ffi.Int32 append,
+  ffi.Pointer<ffi.Int32> httpStatus,
+  ffi.Pointer<ffi.Int64> bytesWritten,
+);
+typedef _HttpGetDart = int Function(
+  int downloadId,
+  ffi.Pointer<Utf8> url,
+  ffi.Pointer<Utf8> headersLines,
+  ffi.Pointer<Utf8> destPath,
+  int rangeStart,
+  int rangeEnd,
+  int speedLimitBps,
+  int append,
+  ffi.Pointer<ffi.Int32> httpStatus,
+  ffi.Pointer<ffi.Int64> bytesWritten,
+);
+typedef _HttpCancelC = ffi.Void Function(ffi.Int64 downloadId);
+typedef _HttpCancelDart = void Function(int downloadId);
+typedef _FileSizeC = ffi.Int64 Function(ffi.Pointer<Utf8> filePath);
+typedef _FileSizeDart = int Function(ffi.Pointer<Utf8> filePath);
+typedef _QueuePairC = ffi.Int32 Function(ffi.Int64 queueId, ffi.Int64 downloadId);
+typedef _QueuePairDart = int Function(int queueId, int downloadId);
+typedef _QueueMoveC = ffi.Int32 Function(ffi.Int64 queueId, ffi.Int64 downloadId, ffi.Int32 offset);
+typedef _QueueMoveDart = int Function(int queueId, int downloadId, int offset);
+typedef _QueueStartC = ffi.Int64 Function(ffi.Int64 queueId, ffi.Int32 maxActive);
+typedef _QueueStartDart = int Function(int queueId, int maxActive);
+typedef _QueueSetC = ffi.Int32 Function(ffi.Int64 queueId, ffi.Int32 running);
+typedef _QueueSetDart = int Function(int queueId, int running);
+typedef _QueueCountC = ffi.Int32 Function(ffi.Int64 queueId);
+typedef _QueueCountDart = int Function(int queueId);
+typedef _ScheduleNextC = ffi.Int64 Function(ffi.Int64 nowMs, ffi.Int32 daysMask, ffi.Int32 hour, ffi.Int32 minute);
+typedef _ScheduleNextDart = int Function(int nowMs, int daysMask, int hour, int minute);
+typedef _PartRemainingC = ffi.Int64 Function(ffi.Int64 current, ffi.Int64 safeZone);
+typedef _PartRemainingDart = int Function(int current, int safeZone);
+typedef _PartExtendC = ffi.Int32 Function(ffi.Int64 current, ffi.Int64 partTo, ffi.Int32 blind, ffi.Int64 safeZone, ffi.Pointer<ffi.Int64> outSafe);
+typedef _PartExtendDart = int Function(int current, int partTo, int blind, int safeZone, ffi.Pointer<ffi.Int64> outSafe);
+typedef _PercentC = ffi.Int32 Function(ffi.Int64 proceeded, ffi.Int64 contentLength);
+typedef _PercentDart = int Function(int proceeded, int contentLength);
+typedef _LastModifiedC = ffi.Int64 Function(ffi.Pointer<Utf8> value);
+typedef _LastModifiedDart = int Function(ffi.Pointer<Utf8> value);
+typedef _HttpInfoC = ffi.Int32 Function(ffi.Int32 status, ffi.Pointer<Utf8> url, ffi.Pointer<Utf8> headers, ffi.Pointer<ffi.Int32> success, ffi.Pointer<ffi.Int64> length, ffi.Pointer<ffi.Int64> total, ffi.Pointer<ffi.Int32> resume, ffi.Pointer<ffi.Int32> auth, ffi.Pointer<ffi.Int32> basic, ffi.Pointer<ffi.Int32> web, ffi.Pointer<Utf8> filename, ffi.Size filenameCapacity);
+typedef _HttpInfoDart = int Function(int status, ffi.Pointer<Utf8> url, ffi.Pointer<Utf8> headers, ffi.Pointer<ffi.Int32> success, ffi.Pointer<ffi.Int64> length, ffi.Pointer<ffi.Int64> total, ffi.Pointer<ffi.Int32> resume, ffi.Pointer<ffi.Int32> auth, ffi.Pointer<ffi.Int32> basic, ffi.Pointer<ffi.Int32> web, ffi.Pointer<Utf8> filename, int filenameCapacity);
+typedef _ReplaceExtC = ffi.Int32 Function(ffi.Pointer<Utf8> filename, ffi.Pointer<Utf8> extension, ffi.Int32 append, ffi.Pointer<Utf8> out, ffi.Size capacity);
+typedef _ReplaceExtDart = int Function(ffi.Pointer<Utf8> filename, ffi.Pointer<Utf8> extension, int append, ffi.Pointer<Utf8> out, int capacity);
+typedef _PartRetryC = ffi.Int32 Function(ffi.Int32 kind, ffi.Int32 code, ffi.Int32 tries, ffi.Int32 maxTries);
+typedef _PartRetryDart = int Function(int kind, int code, int tries, int maxTries);
+typedef _PartValidateC = ffi.Int32 Function(ffi.Int32 strict, ffi.Int64 expected, ffi.Int64 actual, ffi.Int32 hasRange, ffi.Int64 rangeStart, ffi.Int64 requestedStart);
+typedef _PartValidateDart = int Function(int strict, int expected, int actual, int hasRange, int rangeStart, int requestedStart);
+typedef _GoogleChunkC = ffi.Int64 Function(ffi.Pointer<Utf8> url, ffi.Int64 current, ffi.Int64 partTo, ffi.Int32 blind);
+typedef _GoogleChunkDart = int Function(ffi.Pointer<Utf8> url, int current, int partTo, int blind);
+typedef _ExceptionDescribeC = ffi.Int32 Function(ffi.Int32 kind, ffi.Int64 first, ffi.Int64 second, ffi.Int32 httpCode, ffi.Pointer<Utf8> firstText, ffi.Pointer<Utf8> secondText, ffi.Pointer<Utf8> message, ffi.Size capacity, ffi.Pointer<ffi.Int32> critical);
+typedef _ExceptionDescribeDart = int Function(int kind, int first, int second, int httpCode, ffi.Pointer<Utf8> firstText, ffi.Pointer<Utf8> secondText, ffi.Pointer<Utf8> message, int capacity, ffi.Pointer<ffi.Int32> critical);
+typedef _PathDuplicateC = ffi.Int32 Function(ffi.Pointer<Utf8> target, ffi.Pointer<Utf8> folder, ffi.Pointer<Utf8> filename);
+typedef _PathDuplicateDart = int Function(ffi.Pointer<Utf8> target, ffi.Pointer<Utf8> folder, ffi.Pointer<Utf8> filename);
+typedef _OneStringC = ffi.Int32 Function(ffi.Pointer<Utf8> value);
+typedef _OneStringDart = int Function(ffi.Pointer<Utf8> value);
+typedef _TwoStringIntC = ffi.Int32 Function(ffi.Pointer<Utf8> first, ffi.Pointer<Utf8> second);
+typedef _TwoStringIntDart = int Function(ffi.Pointer<Utf8> first, ffi.Pointer<Utf8> second);
+typedef _CategoryAcceptsC = ffi.Int32 Function(ffi.Pointer<Utf8> filename, ffi.Pointer<Utf8> url, ffi.Pointer<Utf8> fileTypes, ffi.Pointer<Utf8> urlPatterns);
+typedef _CategoryAcceptsDart = int Function(ffi.Pointer<Utf8> filename, ffi.Pointer<Utf8> url, ffi.Pointer<Utf8> fileTypes, ffi.Pointer<Utf8> urlPatterns);
+typedef _CompletionCallbackC = ffi.Void Function(ffi.Int32 eventKind, ffi.Int64 objectId, ffi.Pointer<ffi.Void> userData);
+typedef _CompletionCallbackDart = void Function(int eventKind, int objectId, ffi.Pointer<ffi.Void> userData);
+typedef _SetCompletionCallbackC = ffi.Void Function(ffi.Pointer<ffi.NativeFunction<_CompletionCallbackC>> callback, ffi.Pointer<ffi.Void> userData);
+typedef _SetCompletionCallbackDart = void Function(ffi.Pointer<ffi.NativeFunction<_CompletionCallbackC>> callback, ffi.Pointer<ffi.Void> userData);
+typedef _DispatchCompletionC = ffi.Void Function(ffi.Int32 eventKind, ffi.Int64 objectId);
+typedef _DispatchCompletionDart = void Function(int eventKind, int objectId);
+typedef _DuplicateStrategyC = ffi.Int32 Function(ffi.Int32 strategy);
+typedef _DuplicateStrategyDart = int Function(int strategy);
+typedef _ExtensionC = ffi.Int32 Function(ffi.Pointer<Utf8> filename, ffi.Pointer<Utf8> out, ffi.Size capacity);
+typedef _ExtensionDart = int Function(ffi.Pointer<Utf8> filename, ffi.Pointer<Utf8> out, int capacity);
+typedef _NumberedCandidateC = ffi.Int32 Function(ffi.Pointer<Utf8> path, ffi.Int64 index, ffi.Pointer<Utf8> out, ffi.Size capacity);
+typedef _NumberedCandidateDart = int Function(ffi.Pointer<Utf8> path, int index, ffi.Pointer<Utf8> out, int capacity);
+typedef _DiskRemainingC = ffi.Int64 Function(ffi.Pointer<Utf8> path);
+typedef _DiskRemainingDart = int Function(ffi.Pointer<Utf8> path);
+typedef _SwapC = ffi.Int32 Function(ffi.Pointer<ffi.Int64> values, ffi.Int32 count, ffi.Int32 first, ffi.Int32 second);
+typedef _SwapDart = int Function(ffi.Pointer<ffi.Int64> values, int count, int first, int second);
+typedef _IntervalC = ffi.Int64 Function(ffi.Int64 now, ffi.Int64 interval);
+typedef _IntervalDart = int Function(int now, int interval);
+typedef _KeyLockC = ffi.Int32 Function(ffi.Pointer<Utf8> key);
+typedef _KeyLockDart = int Function(ffi.Pointer<Utf8> key);
+typedef _NativeLogC = ffi.Int32 Function(ffi.Int32 level, ffi.Pointer<Utf8> tag, ffi.Pointer<Utf8> message);
+typedef _NativeLogDart = int Function(int level, ffi.Pointer<Utf8> tag, ffi.Pointer<Utf8> message);
+typedef _ClassifyExceptionC = ffi.Int32 Function(ffi.Int32 kind, ffi.Int32 httpCode);
+typedef _ClassifyExceptionDart = int Function(int kind, int httpCode);
+typedef _DbWriteC = ffi.Int32 Function(ffi.Pointer<Utf8> folder, ffi.Int64 id, ffi.Pointer<ffi.Uint8> data, ffi.Size length);
+typedef _DbWriteDart = int Function(ffi.Pointer<Utf8> folder, int id, ffi.Pointer<ffi.Uint8> data, int length);
+typedef _DbReadC = ffi.Int64 Function(ffi.Pointer<Utf8> folder, ffi.Int64 id, ffi.Pointer<ffi.Uint8> out, ffi.Size capacity);
+typedef _DbReadDart = int Function(ffi.Pointer<Utf8> folder, int id, ffi.Pointer<ffi.Uint8> out, int capacity);
+typedef _DbRemoveC = ffi.Int32 Function(ffi.Pointer<Utf8> folder, ffi.Int64 id);
+typedef _DbRemoveDart = int Function(ffi.Pointer<Utf8> folder, int id);
+typedef _DbListC = ffi.Int32 Function(ffi.Pointer<Utf8> folder, ffi.Pointer<ffi.Int64> ids, ffi.Int32 capacity);
+typedef _DbListDart = int Function(ffi.Pointer<Utf8> folder, ffi.Pointer<ffi.Int64> ids, int capacity);
+typedef _DbLastC = ffi.Int64 Function(ffi.Pointer<Utf8> folder);
+typedef _DbLastDart = int Function(ffi.Pointer<Utf8> folder);
+typedef _DestOpenC = ffi.Int32 Function(ffi.Pointer<Utf8> path, ffi.Int64 seek, ffi.Int32 truncate, ffi.Pointer<ffi.Int64> handle);
+typedef _DestOpenDart = int Function(ffi.Pointer<Utf8> path, int seek, int truncate, ffi.Pointer<ffi.Int64> handle);
+typedef _DestWriteC = ffi.Int64 Function(ffi.Int64 handle, ffi.Pointer<ffi.Uint8> bytes, ffi.Size length);
+typedef _DestWriteDart = int Function(int handle, ffi.Pointer<ffi.Uint8> bytes, int length);
+typedef _DestHandleC = ffi.Int32 Function(ffi.Int64 handle);
+typedef _DestHandleDart = int Function(int handle);
+typedef _QueueSaveC = ffi.Int32 Function(ffi.Pointer<Utf8> path, ffi.Int64 queueId, ffi.Int32 maxActive, ffi.Int32 running, ffi.Pointer<ffi.Int64> ids, ffi.Int32 count);
+typedef _QueueSaveDart = int Function(ffi.Pointer<Utf8> path, int queueId, int maxActive, int running, ffi.Pointer<ffi.Int64> ids, int count);
+typedef _QueueLoadC = ffi.Int32 Function(ffi.Pointer<Utf8> path, ffi.Pointer<ffi.Int64> queueId, ffi.Pointer<ffi.Int32> maxActive, ffi.Pointer<ffi.Int32> running, ffi.Pointer<ffi.Int64> ids, ffi.Int32 capacity);
+typedef _QueueLoadDart = int Function(ffi.Pointer<Utf8> path, ffi.Pointer<ffi.Int64> queueId, ffi.Pointer<ffi.Int32> maxActive, ffi.Pointer<ffi.Int32> running, ffi.Pointer<ffi.Int64> ids, int capacity);
 
 typedef _KeepAliveC = ffi.Int32 Function(
   ffi.Int32 activeDownloads,
@@ -440,6 +616,7 @@ class NdmFfi {
   static _EtaDart? _fnEta;
   static _StrToStrDart? _fnDefaultCats;
   static _AesDecryptFileDart? _fnAesDecryptFile;
+  static _AesDecryptDart? _fnAesDecrypt;
   static _AdBlockExDart? _fnAdBlockEx;
   static _ResolveUrlDart? _fnResolveUrl;
   static _StrToStrDart? _fnMediaQuality;
@@ -450,9 +627,77 @@ class NdmFfi {
   static _YtDlpFallbackDart? _fnYtDlpFallback;
   static _PreallocDart? _fnPrealloc;
   static _AtomicWriteDart? _fnAtomicWrite;
+  static _ReadFileDart? _fnReadFile;
+  static _AppendFileDart? _fnAppendFile;
+  static _DeleteFileDart? _fnDeleteFile;
+  static _SchedulerStartDart? _fnSchedulerStart;
+  static _SchedulerFinishDart? _fnSchedulerFinish;
+  static _SchedulerCancelDart? _fnSchedulerCancel;
+  static _SchedulerActiveDart? _fnSchedulerActive;
+  static _SchedulerCountDart? _fnSchedulerCount;
+  static _SchedulerCountDart? _fnSchedulerClearPending;
+  static _SpeedLimitDart? _fnSpeedLimit;
+  static _SpeedLimitResetDart? _fnSpeedLimitReset;
+  static _RetryNextDart? _fnRetryNext;
+  static _RetryResetDart? _fnRetryReset;
+  static _EffectiveLimitDart? _fnEffectiveLimit;
+  static _HttpGetDart? _fnHttpGet;
+  static _HttpCancelDart? _fnHttpCancel;
+  static _FileSizeDart? _fnFileSize;
+  static _QueuePairDart? _fnQueueAdd;
+  static _QueuePairDart? _fnQueueRemove;
+  static _QueueMoveDart? _fnQueueMove;
+  static _QueueStartDart? _fnQueueStartNext;
+  static _QueuePairDart? _fnQueueFinish;
+  static _QueueSetDart? _fnQueueSetRunning;
+  static _QueueCountDart? _fnQueueActiveCount;
+  static _QueueCountDart? _fnQueueItemCount;
+  static _ScheduleNextDart? _fnScheduleNext;
+  static _PartRemainingDart? _fnPartRemainingSafe;
+  static _PartExtendDart? _fnPartExtendSafe;
+  static _PercentDart? _fnCalcPercent;
+  static _LastModifiedDart? _fnLastModified;
+  static _HttpInfoDart? _fnHttpInfo;
+  static _ReplaceExtDart? _fnReplaceExtension;
+  static _PartRetryDart? _fnPartRetryAction;
+  static _PartValidateDart? _fnPartValidateResponse;
+  static _GoogleChunkDart? _fnGoogleChunkEnd;
+  static _ExceptionDescribeDart? _fnExceptionDescribe;
+  static _PathDuplicateDart? _fnPathDuplicate;
+  static _OneStringDart? _fnCreateSparse;
+  static _OneStringDart? _fnCanSparse;
+  static _DuplicateStrategyDart? _fnDuplicateStrategy;
+  static _ExtensionDart? _fnExtension;
+  static _NumberedCandidateDart? _fnNumberedCandidate;
+  static _DiskRemainingDart? _fnDiskRemaining;
+  static _SwapDart? _fnSwap;
+  static _IntervalDart? _fnInterval;
+  static _KeyLockDart? _fnKeyLockAcquire;
+  static _KeyLockDart? _fnKeyLockRelease;
+  static _NativeLogDart? _fnNativeLog;
+  static _ClassifyExceptionDart? _fnClassifyException;
+  static _DbWriteDart? _fnDbWrite;
+  static _DbReadDart? _fnDbRead;
+  static _DbRemoveDart? _fnDbRemove;
+  static _DbListDart? _fnDbList;
+  static _DbLastDart? _fnDbLast;
+  static _DestOpenDart? _fnDestOpen;
+  static _DestWriteDart? _fnDestWrite;
+  static _DestHandleDart? _fnDestFlush;
+  static _DestHandleDart? _fnDestClose;
+  static _QueueSaveDart? _fnQueueSave;
+  static _QueueLoadDart? _fnQueueLoad;
   static _AdBlockDart? _fnFileExists;
   static _KeepAliveDart? _fnKeepAlive;
   static _StrToStrDart? _fnFaviconUrl;
+  static _OneStringDart? _fnCategoriesValidate;
+  static _TwoStringIntDart? _fnCategoriesWrite;
+  static _StrToStrDart? _fnCategoriesRead;
+  static _CategoryAcceptsDart? _fnCategoryAccepts;
+  static _TwoStringIntDart? _fnPerHostMatch;
+  static _SetCompletionCallbackDart? _fnSetCompletionCallback;
+  static _DispatchCompletionDart? _fnDispatchCompletion;
+  static ffi.NativeCallable<_CompletionCallbackC>? _completionNativeCallable;
 
   static bool get isLoaded {
     _ensureLoaded();
@@ -549,6 +794,9 @@ class NdmFfi {
         _fnAesDecryptFile = _lib!
             .lookup<ffi.NativeFunction<_AesDecryptFileC>>('ndm_aes128_cbc_decrypt_file')
             .asFunction();
+        _fnAesDecrypt = _lib!
+            .lookup<ffi.NativeFunction<_AesDecryptC>>('ndm_aes128_cbc_decrypt')
+            .asFunction();
         _fnAdBlockEx = _lib!
             .lookup<ffi.NativeFunction<_AdBlockExC>>('ndm_adblock_should_block_ex')
             .asFunction();
@@ -579,6 +827,100 @@ class NdmFfi {
         _fnAtomicWrite = _lib!
             .lookup<ffi.NativeFunction<_AtomicWriteC>>('ndm_atomic_write_file')
             .asFunction();
+        _fnReadFile = _lib!
+            .lookup<ffi.NativeFunction<_ReadFileC>>('ndm_read_file')
+            .asFunction();
+        _fnAppendFile = _lib!
+            .lookup<ffi.NativeFunction<_AppendFileC>>('ndm_append_file')
+            .asFunction();
+        _fnDeleteFile = _lib!
+            .lookup<ffi.NativeFunction<_DeleteFileC>>('ndm_delete_file')
+            .asFunction();
+        _fnSchedulerStart = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerStartC>>('ndm_scheduler_start')
+            .asFunction();
+        _fnSchedulerFinish = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerFinishC>>('ndm_scheduler_finish')
+            .asFunction();
+        _fnSchedulerCancel = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerCancelC>>('ndm_scheduler_cancel')
+            .asFunction();
+        _fnSchedulerActive = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerActiveC>>('ndm_scheduler_is_active')
+            .asFunction();
+        _fnSchedulerCount = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerCountC>>('ndm_scheduler_active_count')
+            .asFunction();
+        _fnSchedulerClearPending = _lib!
+            .lookup<ffi.NativeFunction<_SchedulerCountC>>('ndm_scheduler_clear_pending')
+            .asFunction();
+        _fnSpeedLimit = _lib!
+            .lookup<ffi.NativeFunction<_SpeedLimitC>>('ndm_speed_limit_delay_ms')
+            .asFunction();
+        _fnSpeedLimitReset = _lib!
+            .lookup<ffi.NativeFunction<_SpeedLimitResetC>>('ndm_speed_limit_reset')
+            .asFunction();
+        _fnRetryNext = _lib!
+            .lookup<ffi.NativeFunction<_RetryNextC>>('ndm_retry_next_delay_ms')
+            .asFunction();
+        _fnRetryReset = _lib!
+            .lookup<ffi.NativeFunction<_RetryResetC>>('ndm_retry_reset')
+            .asFunction();
+        _fnEffectiveLimit = _lib!
+            .lookup<ffi.NativeFunction<_EffectiveLimitC>>('ndm_effective_speed_limit_bps')
+            .asFunction();
+        _fnHttpGet = _lib!
+            .lookup<ffi.NativeFunction<_HttpGetC>>('ndm_http_get_to_file')
+            .asFunction();
+        _fnHttpCancel = _lib!
+            .lookup<ffi.NativeFunction<_HttpCancelC>>('ndm_http_cancel')
+            .asFunction();
+        _fnFileSize = _lib!
+            .lookup<ffi.NativeFunction<_FileSizeC>>('ndm_file_size_bytes')
+            .asFunction();
+        _fnQueueAdd = _lib!.lookup<ffi.NativeFunction<_QueuePairC>>('ndm_queue_add').asFunction();
+        _fnQueueRemove = _lib!.lookup<ffi.NativeFunction<_QueuePairC>>('ndm_queue_remove').asFunction();
+        _fnQueueMove = _lib!.lookup<ffi.NativeFunction<_QueueMoveC>>('ndm_queue_move').asFunction();
+        _fnQueueStartNext = _lib!.lookup<ffi.NativeFunction<_QueueStartC>>('ndm_queue_start_next').asFunction();
+        _fnQueueFinish = _lib!.lookup<ffi.NativeFunction<_QueuePairC>>('ndm_queue_finish').asFunction();
+        _fnQueueSetRunning = _lib!.lookup<ffi.NativeFunction<_QueueSetC>>('ndm_queue_set_running').asFunction();
+        _fnQueueActiveCount = _lib!.lookup<ffi.NativeFunction<_QueueCountC>>('ndm_queue_active_count').asFunction();
+        _fnQueueItemCount = _lib!.lookup<ffi.NativeFunction<_QueueCountC>>('ndm_queue_item_count').asFunction();
+        _fnScheduleNext = _lib!.lookup<ffi.NativeFunction<_ScheduleNextC>>('ndm_schedule_next_epoch_ms').asFunction();
+        _fnPartRemainingSafe = _lib!.lookup<ffi.NativeFunction<_PartRemainingC>>('ndm_part_remaining_safe').asFunction();
+        _fnPartExtendSafe = _lib!.lookup<ffi.NativeFunction<_PartExtendC>>('ndm_part_extend_safe_zone').asFunction();
+        _fnCalcPercent = _lib!.lookup<ffi.NativeFunction<_PercentC>>('ndm_calc_percent').asFunction();
+        _fnLastModified = _lib!.lookup<ffi.NativeFunction<_LastModifiedC>>('ndm_parse_last_modified_ms').asFunction();
+        _fnHttpInfo = _lib!.lookup<ffi.NativeFunction<_HttpInfoC>>('ndm_http_response_info').asFunction();
+        _fnReplaceExtension = _lib!.lookup<ffi.NativeFunction<_ReplaceExtC>>('ndm_replace_extension').asFunction();
+        _fnPartRetryAction = _lib!.lookup<ffi.NativeFunction<_PartRetryC>>('ndm_part_retry_action').asFunction();
+        _fnPartValidateResponse = _lib!.lookup<ffi.NativeFunction<_PartValidateC>>('ndm_part_validate_response').asFunction();
+        _fnGoogleChunkEnd = _lib!.lookup<ffi.NativeFunction<_GoogleChunkC>>('ndm_googlevideo_chunk_end').asFunction();
+        _fnExceptionDescribe = _lib!.lookup<ffi.NativeFunction<_ExceptionDescribeC>>('ndm_exception_describe').asFunction();
+        _fnPathDuplicate = _lib!.lookup<ffi.NativeFunction<_PathDuplicateC>>('ndm_path_is_duplicate').asFunction();
+        _fnCreateSparse = _lib!.lookup<ffi.NativeFunction<_OneStringC>>('ndm_create_sparse_file').asFunction();
+        _fnCanSparse = _lib!.lookup<ffi.NativeFunction<_OneStringC>>('ndm_can_create_sparse_file').asFunction();
+        _fnDuplicateStrategy = _lib!.lookup<ffi.NativeFunction<_DuplicateStrategyC>>('ndm_duplicate_strategy_or_default').asFunction();
+        _fnExtension = _lib!.lookup<ffi.NativeFunction<_ExtensionC>>('ndm_get_extension').asFunction();
+        _fnNumberedCandidate = _lib!.lookup<ffi.NativeFunction<_NumberedCandidateC>>('ndm_numbered_candidate').asFunction();
+        _fnDiskRemaining = _lib!.lookup<ffi.NativeFunction<_DiskRemainingC>>('ndm_disk_remaining_bytes').asFunction();
+        _fnSwap = _lib!.lookup<ffi.NativeFunction<_SwapC>>('ndm_swap_i64').asFunction();
+        _fnInterval = _lib!.lookup<ffi.NativeFunction<_IntervalC>>('ndm_interval_next_deadline_ms').asFunction();
+        _fnKeyLockAcquire = _lib!.lookup<ffi.NativeFunction<_KeyLockC>>('ndm_keyed_lock_acquire').asFunction();
+        _fnKeyLockRelease = _lib!.lookup<ffi.NativeFunction<_KeyLockC>>('ndm_keyed_lock_release').asFunction();
+        _fnNativeLog = _lib!.lookup<ffi.NativeFunction<_NativeLogC>>('ndm_log_message').asFunction();
+        _fnClassifyException = _lib!.lookup<ffi.NativeFunction<_ClassifyExceptionC>>('ndm_classify_exception').asFunction();
+        _fnDbWrite = _lib!.lookup<ffi.NativeFunction<_DbWriteC>>('ndm_db_write_record').asFunction();
+        _fnDbRead = _lib!.lookup<ffi.NativeFunction<_DbReadC>>('ndm_db_read_record').asFunction();
+        _fnDbRemove = _lib!.lookup<ffi.NativeFunction<_DbRemoveC>>('ndm_db_remove_record').asFunction();
+        _fnDbList = _lib!.lookup<ffi.NativeFunction<_DbListC>>('ndm_db_list_ids').asFunction();
+        _fnDbLast = _lib!.lookup<ffi.NativeFunction<_DbLastC>>('ndm_db_last_id').asFunction();
+        _fnDestOpen = _lib!.lookup<ffi.NativeFunction<_DestOpenC>>('ndm_dest_writer_open').asFunction();
+        _fnDestWrite = _lib!.lookup<ffi.NativeFunction<_DestWriteC>>('ndm_dest_writer_write').asFunction();
+        _fnDestFlush = _lib!.lookup<ffi.NativeFunction<_DestHandleC>>('ndm_dest_writer_flush').asFunction();
+        _fnDestClose = _lib!.lookup<ffi.NativeFunction<_DestHandleC>>('ndm_dest_writer_close').asFunction();
+        _fnQueueSave = _lib!.lookup<ffi.NativeFunction<_QueueSaveC>>('ndm_queue_save_snapshot').asFunction();
+        _fnQueueLoad = _lib!.lookup<ffi.NativeFunction<_QueueLoadC>>('ndm_queue_load_snapshot').asFunction();
         _fnFileExists = _lib!
             .lookup<ffi.NativeFunction<_AdBlockC>>('ndm_file_exists_on_disk')
             .asFunction();
@@ -587,6 +929,27 @@ class NdmFfi {
             .asFunction();
         _fnFaviconUrl = _lib!
             .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_favicon_url_for_page')
+            .asFunction();
+        _fnCategoriesValidate = _lib!
+            .lookup<ffi.NativeFunction<_OneStringC>>('ndm_categories_validate_json')
+            .asFunction();
+        _fnCategoriesWrite = _lib!
+            .lookup<ffi.NativeFunction<_TwoStringIntC>>('ndm_categories_write_json')
+            .asFunction();
+        _fnCategoriesRead = _lib!
+            .lookup<ffi.NativeFunction<_StrToStrC>>('ndm_categories_read_json')
+            .asFunction();
+        _fnCategoryAccepts = _lib!
+            .lookup<ffi.NativeFunction<_CategoryAcceptsC>>('ndm_category_accepts')
+            .asFunction();
+        _fnPerHostMatch = _lib!
+            .lookup<ffi.NativeFunction<_TwoStringIntC>>('ndm_per_host_settings_match')
+            .asFunction();
+        _fnSetCompletionCallback = _lib!
+            .lookup<ffi.NativeFunction<_SetCompletionCallbackC>>('ndm_set_completion_callback')
+            .asFunction();
+        _fnDispatchCompletion = _lib!
+            .lookup<ffi.NativeFunction<_DispatchCompletionC>>('ndm_dispatch_completion_event')
             .asFunction();
       }
     } catch (_) {
@@ -1194,6 +1557,26 @@ class NdmFfi {
 
   /// Decrypts an AES-128-CBC encrypted HLS segment file natively in C++20 with PKCS#7 unpadding.
   /// Returns decrypted byte length >= 0, or negative on failure.
+  static Uint8List? decryptAes128Cbc(Uint8List data, List<int> key, List<int> iv, {bool unpadPkcs7 = true}) {
+    if (key.length != 16 || iv.length != 16) return null;
+    _ensureLoaded();
+    final fn = _fnAesDecrypt;
+    if (fn == null) return null;
+    final input = calloc<ffi.Uint8>(data.isEmpty ? 1 : data.length);
+    final output = calloc<ffi.Uint8>(data.isEmpty ? 1 : data.length);
+    final nativeKey = calloc<ffi.Uint8>(16);
+    final nativeIv = calloc<ffi.Uint8>(16);
+    try {
+      if (data.isNotEmpty) input.asTypedList(data.length).setAll(0, data);
+      for (var i = 0; i < 16; i++) { nativeKey[i] = key[i]; nativeIv[i] = iv[i]; }
+      final size = fn(input, data.length, nativeKey, nativeIv, output, unpadPkcs7 ? 1 : 0);
+      if (size < 0 || size > data.length) return null;
+      return Uint8List.fromList(output.asTypedList(size));
+    } finally {
+      calloc.free(input); calloc.free(output); calloc.free(nativeKey); calloc.free(nativeIv);
+    }
+  }
+
   static int decryptAes128CbcFile({
     required String inPath,
     required String outPath,
@@ -1242,8 +1625,8 @@ class NdmFfi {
   }
 
   /// Exact port of OG NeoBrowserUrlResolver.kt + NeoSearchEngine.kt.
-  /// engineId: 0=DuckDuckGo, 1=Google, 2=Brave, 3=Bing, 4=Startpage.
-  static String resolveBrowserInput(String input, {int engineId = 0}) {
+  /// engineId: 1=Google.
+  static String resolveBrowserInput(String input, {int engineId = 1}) {
     _ensureLoaded();
     final fn = _fnResolveUrl;
     if (fn != null) {
@@ -1261,7 +1644,7 @@ class NdmFfi {
     final t = input.trim();
     if (t.startsWith('http://') || t.startsWith('https://')) return t;
     if (!t.contains(' ') && t.contains('.')) return 'https://$t';
-    return 'https://duckduckgo.com/?q=${Uri.encodeQueryComponent(t)}';
+    return 'https://www.google.com/search?q=${Uri.encodeQueryComponent(t)}';
   }
 
   static String? extractMediaQuality(String url) {
@@ -1388,6 +1771,431 @@ class NdmFfi {
       calloc.free(pData);
     }
   }
+
+  /// Reads a file through the native engine. Returns null when unavailable or
+  /// when the file cannot be read.
+  static List<int>? readFileBytes(String filePath) {
+    _ensureLoaded();
+    final fn = _fnReadFile;
+    if (fn == null) {
+      try {
+        return File(filePath).readAsBytesSync();
+      } catch (_) {
+        return null;
+      }
+    }
+    final pPath = filePath.toNativeUtf8();
+    try {
+      final required = fn(pPath, ffi.Pointer<ffi.Uint8>.fromAddress(0), 0);
+      if (required < 0 || required > 64 * 1024 * 1024) return null;
+      final buffer = calloc<ffi.Uint8>(required == 0 ? 1 : required);
+      try {
+        final read = fn(pPath, buffer, required);
+        if (read < 0 || read != required) return null;
+        return buffer.asTypedList(read).toList(growable: false);
+      } finally {
+        calloc.free(buffer);
+      }
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  static bool appendFileBytes(String filePath, List<int> bytes) {
+    _ensureLoaded();
+    final fn = _fnAppendFile;
+    if (fn == null) return false;
+    final pPath = filePath.toNativeUtf8();
+    final pData = calloc<ffi.Uint8>(bytes.isEmpty ? 1 : bytes.length);
+    try {
+      for (var i = 0; i < bytes.length; i++) {
+        pData[i] = bytes[i];
+      }
+      return fn(pPath, pData, bytes.length) == 0;
+    } finally {
+      calloc.free(pPath);
+      calloc.free(pData);
+    }
+  }
+
+  static bool deleteFile(String filePath) {
+    _ensureLoaded();
+    final fn = _fnDeleteFile;
+    if (fn == null) return false;
+    final pPath = filePath.toNativeUtf8();
+    try {
+      return fn(pPath) == 0;
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  static int schedulerStart(int id, int maxActive) {
+    _ensureLoaded();
+    return _fnSchedulerStart?.call(id, maxActive) ?? -1;
+  }
+
+  static int schedulerFinish(int id) {
+    _ensureLoaded();
+    return _fnSchedulerFinish?.call(id) ?? -1;
+  }
+
+  static ({int result, int promotedId}) schedulerCancel(int id) {
+    _ensureLoaded();
+    final fn = _fnSchedulerCancel;
+    if (fn == null) return (result: -1, promotedId: -1);
+    final promoted = calloc<ffi.Int64>();
+    try {
+      final result = fn(id, promoted);
+      return (result: result, promotedId: promoted.value);
+    } finally {
+      calloc.free(promoted);
+    }
+  }
+
+  static bool schedulerIsActive(int id) {
+    _ensureLoaded();
+    return _fnSchedulerActive?.call(id) == 1;
+  }
+
+  static int get schedulerActiveCount {
+    _ensureLoaded();
+    return _fnSchedulerCount?.call() ?? 0;
+  }
+
+  static int schedulerClearPending() {
+    _ensureLoaded();
+    return _fnSchedulerClearPending?.call() ?? 0;
+  }
+
+  static int speedLimitDelayMs(int id, int chunkBytes, int limitBps) {
+    _ensureLoaded();
+    return _fnSpeedLimit?.call(id, chunkBytes, limitBps) ?? 0;
+  }
+
+  static void speedLimitReset(int id) {
+    _ensureLoaded();
+    _fnSpeedLimitReset?.call(id);
+  }
+
+  static int retryNextDelayMs(int id, int maxRetries) {
+    _ensureLoaded();
+    return _fnRetryNext?.call(id, maxRetries) ?? -1;
+  }
+
+  static void retryReset(int id) {
+    _ensureLoaded();
+    _fnRetryReset?.call(id);
+  }
+
+  static int effectiveSpeedLimitBps(int itemLimitKb, int globalLimitKb) {
+    _ensureLoaded();
+    final fn = _fnEffectiveLimit;
+    if (fn != null) return fn(itemLimitKb, globalLimitKb);
+    final item = itemLimitKb > 0 ? itemLimitKb : 0;
+    final global = globalLimitKb > 0 ? globalLimitKb : 0;
+    final effective = item > 0 && global > 0
+        ? (item < global ? item : global)
+        : (item > 0 ? item : global);
+    return effective * 1024;
+  }
+
+  static ({int result, int httpStatus, int bytesWritten}) downloadHttpToFile({
+    required int downloadId,
+    required String url,
+    required String headersLines,
+    required String destPath,
+    int rangeStart = -1,
+    int rangeEnd = -1,
+    int speedLimitBps = 0,
+    bool append = false,
+  }) {
+    _ensureLoaded();
+    final fn = _fnHttpGet;
+    if (fn == null) return (result: -100, httpStatus: 0, bytesWritten: 0);
+    final pUrl = url.toNativeUtf8();
+    final pHeaders = headersLines.toNativeUtf8();
+    final pDest = destPath.toNativeUtf8();
+    final status = calloc<ffi.Int32>();
+    final written = calloc<ffi.Int64>();
+    try {
+      final result = fn(
+        downloadId,
+        pUrl,
+        pHeaders,
+        pDest,
+        rangeStart,
+        rangeEnd,
+        speedLimitBps,
+        append ? 1 : 0,
+        status,
+        written,
+      );
+      return (result: result, httpStatus: status.value, bytesWritten: written.value);
+    } finally {
+      calloc.free(pUrl);
+      calloc.free(pHeaders);
+      calloc.free(pDest);
+      calloc.free(status);
+      calloc.free(written);
+    }
+  }
+
+  static void cancelHttpDownload(int downloadId) {
+    _ensureLoaded();
+    _fnHttpCancel?.call(downloadId);
+  }
+
+  static int fileSizeBytes(String filePath) {
+    _ensureLoaded();
+    final fn = _fnFileSize;
+    if (fn == null) {
+      try {
+        return File(filePath).lengthSync();
+      } catch (_) {
+        return -1;
+      }
+    }
+    final pPath = filePath.toNativeUtf8();
+    try {
+      return fn(pPath);
+    } finally {
+      calloc.free(pPath);
+    }
+  }
+
+  static int queueAdd(int queueId, int downloadId) { _ensureLoaded(); return _fnQueueAdd?.call(queueId, downloadId) ?? -1; }
+  static int queueRemove(int queueId, int downloadId) { _ensureLoaded(); return _fnQueueRemove?.call(queueId, downloadId) ?? -1; }
+  static int queueMove(int queueId, int downloadId, int offset) { _ensureLoaded(); return _fnQueueMove?.call(queueId, downloadId, offset) ?? -1; }
+  static int queueStartNext(int queueId, int maxActive) { _ensureLoaded(); return _fnQueueStartNext?.call(queueId, maxActive) ?? -1; }
+  static int queueFinish(int queueId, int downloadId) { _ensureLoaded(); return _fnQueueFinish?.call(queueId, downloadId) ?? -1; }
+  static int queueSetRunning(int queueId, bool running) { _ensureLoaded(); return _fnQueueSetRunning?.call(queueId, running ? 1 : 0) ?? -1; }
+  static int queueActiveCount(int queueId) { _ensureLoaded(); return _fnQueueActiveCount?.call(queueId) ?? 0; }
+  static int queueItemCount(int queueId) { _ensureLoaded(); return _fnQueueItemCount?.call(queueId) ?? 0; }
+  static bool queueSaveSnapshot(String path, int queueId, int maxActive, bool running, List<int> ids) {
+    _ensureLoaded(); final fn = _fnQueueSave; if (fn == null) return false;
+    final p = path.toNativeUtf8(); final values = calloc<ffi.Int64>(ids.length);
+    try { for (var i = 0; i < ids.length; i++) { values[i] = ids[i]; } return fn(p, queueId, maxActive, running ? 1 : 0, values, ids.length) == 0; }
+    finally { calloc.free(p); calloc.free(values); }
+  }
+  static ({int result, int queueId, int maxActive, bool running, List<int> ids}) queueLoadSnapshot(String path, int capacity) {
+    _ensureLoaded(); final fn = _fnQueueLoad;
+    if (fn == null || capacity < 0) return (result: -1, queueId: -1, maxActive: 0, running: false, ids: const []);
+    final p = path.toNativeUtf8(); final id = calloc<ffi.Int64>(); final max = calloc<ffi.Int32>(); final run = calloc<ffi.Int32>(); final values = calloc<ffi.Int64>(capacity);
+    try { final result = fn(p, id, max, run, values, capacity); final ids = result < 0 ? <int>[] : List<int>.generate(result, (i) => values[i]); return (result: result, queueId: id.value, maxActive: max.value, running: run.value != 0, ids: ids); }
+    finally { calloc.free(p); calloc.free(id); calloc.free(max); calloc.free(run); calloc.free(values); }
+  }
+  static int scheduleNextEpochMs({required int nowMs, required int daysMask, required int hour, required int minute}) {
+    _ensureLoaded();
+    return _fnScheduleNext?.call(nowMs, daysMask, hour, minute) ?? -1;
+  }
+  static int partRemainingSafe(int current, int safeZone) {
+    _ensureLoaded();
+    if (_fnPartRemainingSafe case final fn?) return fn(current, safeZone);
+    return (safeZone + 1 - current).clamp(0, 0x7fffffffffffffff);
+  }
+  static int calcPercent(int proceeded, int contentLength) {
+    _ensureLoaded();
+    return _fnCalcPercent?.call(proceeded, contentLength) ?? (contentLength == 0 ? 0 : (proceeded * 100 ~/ contentLength));
+  }
+  static int parseLastModifiedMs(String value) {
+    _ensureLoaded(); final fn = _fnLastModified; if (fn == null) return -1;
+    final p = value.toNativeUtf8();
+    try { return fn(p); } finally { calloc.free(p); }
+  }
+  static ({bool success, int contentLength, int totalLength, bool resumeSupport, bool requiresAuth, bool requireBasicAuth, bool isWebPage, String filename}) httpResponseInfo(int status, String url, Map<String, String> headers) {
+    _ensureLoaded(); final fn = _fnHttpInfo;
+    if (fn == null) return (success: status >= 200 && status < 300, contentLength: -1, totalLength: -1, resumeSupport: false, requiresAuth: status == 401, requireBasicAuth: false, isWebPage: false, filename: '');
+    final pUrl = url.toNativeUtf8(); final pHeaders = headers.entries.map((e) => '${e.key}: ${e.value}').join('\n').toNativeUtf8(); final ok = calloc<ffi.Int32>(); final len = calloc<ffi.Int64>(); final total = calloc<ffi.Int64>(); final resume = calloc<ffi.Int32>(); final auth = calloc<ffi.Int32>(); final basic = calloc<ffi.Int32>(); final web = calloc<ffi.Int32>(); final filename = calloc<ffi.Char>(4096);
+    try {
+      final result = fn(status, pUrl, pHeaders, ok, len, total, resume, auth, basic, web, filename.cast<Utf8>(), 4096);
+      if (result != 0) return (success: status >= 200 && status < 300, contentLength: -1, totalLength: -1, resumeSupport: false, requiresAuth: status == 401, requireBasicAuth: false, isWebPage: false, filename: '');
+      return (success: ok.value != 0, contentLength: len.value, totalLength: total.value, resumeSupport: resume.value != 0, requiresAuth: auth.value != 0, requireBasicAuth: basic.value != 0, isWebPage: web.value != 0, filename: filename.cast<Utf8>().toDartString());
+    } finally { calloc.free(pUrl); calloc.free(pHeaders); calloc.free(ok); calloc.free(len); calloc.free(total); calloc.free(resume); calloc.free(auth); calloc.free(basic); calloc.free(web); calloc.free(filename); }
+  }
+  static String replaceExtension(String filename, String extension, {bool appendIfMissing = true}) {
+    _ensureLoaded(); final fn = _fnReplaceExtension; if (fn == null) return filename;
+    final input = filename.toNativeUtf8(); final ext = extension.toNativeUtf8(); final out = calloc<ffi.Char>(filename.length + extension.length + 16);
+    try { if (fn(input, ext, appendIfMissing ? 1 : 0, out.cast<Utf8>(), filename.length + extension.length + 16) != 0) return filename; return out.cast<Utf8>().toDartString(); }
+    finally { calloc.free(input); calloc.free(ext); calloc.free(out); }
+  }
+  static int partRetryAction({required int errorKind, int httpCode = 0, required int tries, int maxTries = 10}) {
+    _ensureLoaded(); return _fnPartRetryAction?.call(errorKind, httpCode, tries, maxTries) ?? 1;
+  }
+  static bool partResponseLengthValid({required bool strict, required int expected, required int actual, int? responseRangeStart, required int requestedStart}) {
+    _ensureLoaded();
+    return (_fnPartValidateResponse?.call(strict ? 1 : 0, expected, actual, responseRangeStart == null ? 0 : 1, responseRangeStart ?? -1, requestedStart) ?? 0) == 0;
+  }
+  static int googleVideoChunkEnd(String url, int current, int partTo, {bool blind = false}) {
+    _ensureLoaded(); final fn = _fnGoogleChunkEnd; if (fn == null) return partTo;
+    final p = url.toNativeUtf8();
+    try { final value = fn(p, current, partTo, blind ? 1 : 0); return value < 0 ? partTo : value; }
+    finally { calloc.free(p); }
+  }
+  static ({int result, bool critical, String message}) describeNativeException({required int kind, int firstNumber = 0, int secondNumber = 0, int httpCode = 0, String firstText = '', String secondText = ''}) {
+    _ensureLoaded(); final fn = _fnExceptionDescribe;
+    if (fn == null) return (result: -1, critical: false, message: '');
+    final a = firstText.toNativeUtf8(); final b = secondText.toNativeUtf8(); final out = calloc<ffi.Char>(4096); final critical = calloc<ffi.Int32>();
+    try { final result = fn(kind, firstNumber, secondNumber, httpCode, a, b, out.cast<Utf8>(), 4096, critical); return (result: result, critical: critical.value != 0, message: result == 0 ? out.cast<Utf8>().toDartString() : ''); }
+    finally { calloc.free(a); calloc.free(b); calloc.free(out); calloc.free(critical); }
+  }
+  static bool pathIsDuplicate(String targetPath, String folder, String filename) {
+    _ensureLoaded(); final fn = _fnPathDuplicate; if (fn == null) return false;
+    final a = targetPath.toNativeUtf8(); final b = folder.toNativeUtf8(); final c = filename.toNativeUtf8();
+    try { return fn(a, b, c) == 1; } finally { calloc.free(a); calloc.free(b); calloc.free(c); }
+  }
+  static int duplicateStrategyOrDefault(int? strategy) {
+    _ensureLoaded(); return _fnDuplicateStrategy?.call(strategy ?? -1) ?? (strategy ?? 0);
+  }
+  static bool createSparseFile(String path) {
+    _ensureLoaded(); final fn = _fnCreateSparse; if (fn == null) return false;
+    final p = path.toNativeUtf8(); try { return fn(p) == 1; } finally { calloc.free(p); }
+  }
+  static bool canCreateSparseFile(String path) {
+    _ensureLoaded(); final fn = _fnCanSparse; if (fn == null) return true;
+    final p = path.toNativeUtf8(); try { return fn(p) == 1; } finally { calloc.free(p); }
+  }
+  static String? getExtensionOrNull(String filename) {
+    _ensureLoaded(); final fn = _fnExtension; if (fn == null) { final i = filename.lastIndexOf('.'); return i < 0 || i == filename.length - 1 ? null : filename.substring(i + 1); }
+    final input = filename.toNativeUtf8(); final output = calloc<ffi.Char>(filename.length + 1);
+    try { final result = fn(input, output.cast<Utf8>(), filename.length + 1); return result == 1 ? output.cast<Utf8>().toDartString() : null; }
+    finally { calloc.free(input); calloc.free(output); }
+  }
+  static String? numberedCandidate(String path, int index) {
+    _ensureLoaded();
+    final fn = _fnNumberedCandidate;
+    if (fn == null) return null;
+    final p = path.toNativeUtf8();
+    final capacity = path.length * 3 + 128;
+    final out = calloc<ffi.Char>(capacity);
+    try { return fn(p, index, out.cast<Utf8>(), capacity) == 0 ? out.cast<Utf8>().toDartString() : null; }
+    finally { calloc.free(p); calloc.free(out); }
+  }
+  static int diskRemainingBytes(String path) {
+    _ensureLoaded(); final fn = _fnDiskRemaining; if (fn == null) return -1;
+    final p = path.toNativeUtf8(); try { return fn(p); } finally { calloc.free(p); }
+  }
+  static bool swapInt64(List<int> values, int first, int second) {
+    _ensureLoaded(); final fn = _fnSwap; if (fn == null) return false;
+    final p = calloc<ffi.Int64>(values.length);
+    try { for (var i = 0; i < values.length; i++) { p[i] = values[i]; } if (fn(p, values.length, first, second) != 0) return false; for (var i = 0; i < values.length; i++) { values[i] = p[i]; } return true; }
+    finally { calloc.free(p); }
+  }
+  static int intervalNextDeadlineMs(int nowMs, int intervalMs) { _ensureLoaded(); return _fnInterval?.call(nowMs, intervalMs) ?? -1; }
+  static int keyedLockAcquire(String key) { _ensureLoaded(); final p = key.toNativeUtf8(); try { return _fnKeyLockAcquire?.call(p) ?? -1; } finally { calloc.free(p); } }
+  static int keyedLockRelease(String key) { _ensureLoaded(); final p = key.toNativeUtf8(); try { return _fnKeyLockRelease?.call(p) ?? -1; } finally { calloc.free(p); } }
+  static int nativeLog(int level, String tag, String message) { _ensureLoaded(); final t = tag.toNativeUtf8(); final m = message.toNativeUtf8(); try { return _fnNativeLog?.call(level, t, m) ?? -1; } finally { calloc.free(t); calloc.free(m); } }
+  static bool validateCategoriesJson(String json) {
+    _ensureLoaded();
+    final fn = _fnCategoriesValidate;
+    if (fn == null) return false;
+    final value = json.toNativeUtf8();
+    try { return fn(value) == 0; } finally { calloc.free(value); }
+  }
+  static bool writeCategoriesJson(String path, String json) {
+    _ensureLoaded();
+    final fn = _fnCategoriesWrite;
+    if (fn == null) return false;
+    final p = path.toNativeUtf8();
+    final value = json.toNativeUtf8();
+    try { return fn(p, value) == 0; } finally { calloc.free(p); calloc.free(value); }
+  }
+  static String? readCategoriesJson(String path) {
+    _ensureLoaded();
+    final fn = _fnCategoriesRead;
+    if (fn == null) return null;
+    final p = path.toNativeUtf8();
+    var capacity = 4096;
+    try {
+      while (capacity <= 16 * 1024 * 1024) {
+        final output = calloc<ffi.Char>(capacity);
+        try {
+          final result = fn(p, output.cast<Utf8>(), capacity);
+          if (result >= 0) return output.cast<Utf8>().toDartString(length: result);
+          if (result == -2 || result == -3) return null;
+          capacity = -result;
+        } finally { calloc.free(output); }
+      }
+      return null;
+    } finally { calloc.free(p); }
+  }
+  static bool categoryAccepts({required String filename, required String url, List<String> fileTypes = const [], List<String> urlPatterns = const []}) {
+    _ensureLoaded();
+    final fn = _fnCategoryAccepts;
+    if (fn == null) return false;
+    final f = filename.toNativeUtf8();
+    final u = url.toNativeUtf8();
+    final types = fileTypes.join('\n').toNativeUtf8();
+    final patterns = urlPatterns.join('\n').toNativeUtf8();
+    try { return fn(f, u, types, patterns) == 1; }
+    finally { calloc.free(f); calloc.free(u); calloc.free(types); calloc.free(patterns); }
+  }
+  static int perHostSettingsMatch(String host, List<String> patterns) {
+    _ensureLoaded();
+    final fn = _fnPerHostMatch;
+    if (fn == null) return -1;
+    final h = host.toNativeUtf8();
+    final p = patterns.join('\n').toNativeUtf8();
+    try { return fn(h, p); } finally { calloc.free(h); calloc.free(p); }
+  }
+  static void setCompletionCallback(ffi.Pointer<ffi.NativeFunction<_CompletionCallbackC>> callback, [ffi.Pointer<ffi.Void>? userData]) {
+    _ensureLoaded();
+    _fnSetCompletionCallback?.call(callback, userData ?? ffi.nullptr);
+  }
+  static bool registerCompletionCallback(void Function(int eventKind, int objectId) callback) {
+    _ensureLoaded();
+    if (_fnSetCompletionCallback == null) return false;
+    _completionNativeCallable?.close();
+    final _CompletionCallbackDart dartCallback =
+        (int eventKind, int objectId, ffi.Pointer<ffi.Void> _) =>
+            callback(eventKind, objectId);
+    final nativeCallback = ffi.NativeCallable<_CompletionCallbackC>.listener(dartCallback);
+    _completionNativeCallable = nativeCallback;
+    _fnSetCompletionCallback!(nativeCallback.nativeFunction, ffi.nullptr);
+    return true;
+  }
+  static void dispatchCompletionEvent(int eventKind, int objectId) {
+    _ensureLoaded();
+    _fnDispatchCompletion?.call(eventKind, objectId);
+  }
+  static int classifyException(int sourceKind, {int httpCode = 0}) { _ensureLoaded(); return _fnClassifyException?.call(sourceKind, httpCode) ?? 0; }
+  static bool dbWriteRecord(String folder, int id, Uint8List data) {
+    _ensureLoaded(); final fn=_fnDbWrite; if(fn==null)return false; final p=folder.toNativeUtf8(); final bytes=calloc<ffi.Uint8>(data.length);
+    try { bytes.asTypedList(data.length).setAll(0,data); return fn(p,id,bytes,data.length)==0; } finally { calloc.free(p); calloc.free(bytes); }
+  }
+  static Uint8List? dbReadRecord(String folder, int id) {
+    _ensureLoaded(); final fn=_fnDbRead; if(fn==null)return null; final p=folder.toNativeUtf8();
+    try { final length=fn(p,id,ffi.nullptr,0); if(length<0||length>64*1024*1024)return null; final out=calloc<ffi.Uint8>(length); try { final read=fn(p,id,out,length); return read<0?null:Uint8List.fromList(out.asTypedList(read)); } finally { calloc.free(out); } } finally { calloc.free(p); }
+  }
+  static bool dbRemoveRecord(String folder,int id) { _ensureLoaded(); final fn=_fnDbRemove; if(fn==null)return false; final p=folder.toNativeUtf8(); try{return fn(p,id)>=0;}finally{calloc.free(p);} }
+  static List<int> dbListIds(String folder) { _ensureLoaded(); final fn=_fnDbList; if(fn==null)return const[]; final p=folder.toNativeUtf8(); try{ final count=fn(p,ffi.nullptr,0); if(count<=0)return const[]; final ids=calloc<ffi.Int64>(count); try{final read=fn(p,ids,count);return read<0?const[]:List<int>.generate(read,(i)=>ids[i]);}finally{calloc.free(ids);} }finally{calloc.free(p);} }
+  static int dbLastId(String folder) { _ensureLoaded(); final fn=_fnDbLast; if(fn==null)return -1; final p=folder.toNativeUtf8();try{return fn(p);}finally{calloc.free(p);} }
+  static ({int result, int safeZone}) partExtendSafeZone({required int current, required int partTo, required bool blind, required int safeZone}) {
+    _ensureLoaded();
+    final fn = _fnPartExtendSafe;
+    if (fn == null) return (result: -1, safeZone: safeZone);
+    final out = calloc<ffi.Int64>();
+    try {
+      final result = fn(current, partTo, blind ? 1 : 0, safeZone, out);
+      return (result: result, safeZone: out.value);
+    } finally {
+      calloc.free(out);
+    }
+  }
+  static ({int result, int handle}) destWriterOpen(String path, {int seekPosition = 0, bool truncate = false}) {
+    _ensureLoaded(); final fn = _fnDestOpen; if (fn == null) return (result: -1, handle: 0);
+    final p = path.toNativeUtf8(); final out = calloc<ffi.Int64>();
+    try { final result = fn(p, seekPosition, truncate ? 1 : 0, out); return (result: result, handle: out.value); }
+    finally { calloc.free(p); calloc.free(out); }
+  }
+  static int destWriterWrite(int handle, Uint8List bytes) {
+    _ensureLoaded(); final fn = _fnDestWrite; if (fn == null) return -1;
+    final p = calloc<ffi.Uint8>(bytes.length);
+    try { p.asTypedList(bytes.length).setAll(0, bytes); return fn(handle, p, bytes.length); }
+    finally { calloc.free(p); }
+  }
+  static int destWriterFlush(int handle) { _ensureLoaded(); return _fnDestFlush?.call(handle) ?? -1; }
+  static int destWriterClose(int handle) { _ensureLoaded(); return _fnDestClose?.call(handle) ?? -1; }
 
   /// Fast POSIX stat() check for OG RemovedDownloadsFromDiskTracker.kt.
   static bool fileExistsOnDisk(String filePath) {

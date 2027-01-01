@@ -6,14 +6,23 @@ class NdmAndroidBridge {
   NdmAndroidBridge._();
 
   static const MethodChannel _ch = MethodChannel('com.neo.ndm/android');
+  static final Map<String, void Function(double, String)> _ytDlpProgressHandlers = {};
 
   static void setEventHandler({
     void Function(String url)? onSharedUrl,
+    void Function()? onBrowserLaunch,
+    void Function()? onHomeLaunch,
     void Function()? onNotificationPauseAll,
     void Function()? onNotificationStopAll,
   }) {
     _ch.setMethodCallHandler((call) async {
       switch (call.method) {
+        case 'onBrowserLaunch':
+          onBrowserLaunch?.call();
+          break;
+        case 'onHomeLaunch':
+          onHomeLaunch?.call();
+          break;
         case 'onSharedUrl':
           final url = call.arguments as String?;
           if (url != null && url.trim().isNotEmpty) {
@@ -26,6 +35,17 @@ class NdmAndroidBridge {
         case 'onNotificationStopAll':
           onNotificationStopAll?.call();
           break;
+        case 'onYtDlpProgress':
+          final data = Map<String, dynamic>.from(call.arguments as Map);
+          final processId = data['processId'] as String?;
+          final progress = (data['progress'] as num?)?.toDouble();
+          if (processId != null && progress != null) {
+            _ytDlpProgressHandlers[processId]?.call(
+              progress,
+              data['line'] as String? ?? '',
+            );
+          }
+          break;
       }
     });
   }
@@ -35,6 +55,22 @@ class NdmAndroidBridge {
       return await _ch.invokeMethod<String>('getInitialSharedUrl');
     } catch (_) {
       return null;
+    }
+  }
+
+  static Future<bool> isBrowserLauncherIntent() async {
+    try {
+      return await _ch.invokeMethod<bool>('isBrowserLauncherIntent') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<bool> clearBrowserData() async {
+    try {
+      return await _ch.invokeMethod<bool>('clearBrowserData') ?? false;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -211,16 +247,36 @@ class NdmAndroidBridge {
     required String url,
     required String outputPath,
     String? userAgent,
+    String headersRaw = '',
+    String? formatId,
+    String infoJsonPath = '',
+    bool preferCookies = false,
+    void Function(double progress, String line)? onProgress,
     String processId = 'ndm_ytdlp_dl',
   }) async {
-    return await _ch.invokeMethod<String>(
-      'ytdlpDownload',
-      {
-        'url': url,
-        'outputPath': outputPath,
-        'userAgent': userAgent,
-        'processId': processId,
-      },
-    );
+    if (onProgress != null) _ytDlpProgressHandlers[processId] = onProgress;
+    try {
+      return await _ch.invokeMethod<String>(
+        'ytdlpDownload',
+        {
+          'url': url,
+          'outputPath': outputPath,
+          'userAgent': userAgent,
+          'headersRaw': headersRaw,
+          'formatId': formatId,
+          'infoJsonPath': infoJsonPath,
+          'preferCookies': preferCookies,
+          'processId': processId,
+        },
+      );
+    } finally {
+      _ytDlpProgressHandlers.remove(processId);
+    }
+  }
+
+  static Future<void> cancelYtDlpDownload(String processId) async {
+    try {
+      await _ch.invokeMethod<void>('ytdlpCancelDownload', {'processId': processId});
+    } catch (_) {}
   }
 }
