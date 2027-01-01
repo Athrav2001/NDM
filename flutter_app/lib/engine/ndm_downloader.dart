@@ -256,63 +256,6 @@ class NdmDownloadManager {
     _nativePollTimer = null;
   }
 
-  void _onNativeManagerEvent(int kind, int nativeId, int nativeStatus, int downloaded, int total, bool hasError) {
-    final uiId = _uiIdByNativeId[nativeId];
-    final item = uiId == null ? null : _itemsById[uiId];
-    if (item == null) return;
-    switch (kind) {
-      case 0:
-        item.status = DownloadStatus.queued;
-        break;
-      case 1:
-      case 3:
-        item.status = DownloadStatus.downloading;
-        _nativeActive.add(item.id);
-        break;
-      case 2:
-        item.status = DownloadStatus.paused;
-        item.speedBps = 0;
-        item.speedLabel = 'Paused';
-        item.etaLabel = '—';
-        _nativeActive.remove(item.id);
-        break;
-      case 4:
-        final previous = _nativeProgressSamples[item.id];
-        final now = DateTime.now();
-        final elapsedMs = previous == null ? 0 : now.difference(previous.at).inMilliseconds;
-        final speed = previous == null || elapsedMs <= 0 ? 0 : ((downloaded - previous.bytes) * 1000 ~/ elapsedMs).clamp(0, 1 << 30).toInt();
-        _nativeProgressSamples[item.id] = (bytes: downloaded, at: now);
-        item.status = DownloadStatus.downloading;
-        item.sizeBytes = total > 0 ? total : item.sizeBytes;
-        _updateProgress(item, downloaded, total, speed);
-        return;
-      case 5:
-        item.status = DownloadStatus.completed;
-        item.progress = 1;
-        item.speedBps = 0;
-        item.speedLabel = 'Done';
-        item.etaLabel = '0s';
-        _nativeActive.remove(item.id);
-        onCompleted?.call(item);
-        break;
-      case 6:
-        item.status = DownloadStatus.failed;
-        item.errorDetails = hasError ? 'Native download failed.' : item.errorDetails;
-        item.speedBps = 0;
-        item.speedLabel = 'Error';
-        item.etaLabel = '—';
-        _nativeActive.remove(item.id);
-        break;
-      case 7:
-        _nativeActive.remove(item.id);
-        _nativeProgressSamples.remove(item.id);
-        _nativeIdByUiId.remove(item.id);
-        _uiIdByNativeId.remove(nativeId);
-        break;
-    }
-    onUpdate();
-  }
-
   int totalSpeedBps(List<DemoDownload> items) {
     int sum = 0;
     for (final d in items) {

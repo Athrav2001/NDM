@@ -536,25 +536,6 @@ typedef _ManagerRemoveC = ffi.Int32 Function(ffi.Int64 id, ffi.Int32 removeOutpu
 typedef _ManagerRemoveDart = int Function(int id, int removeOutput);
 typedef _ManagerJsonC = ffi.Int64 Function(ffi.Pointer<Utf8> output, ffi.Size capacity);
 typedef _ManagerJsonDart = int Function(ffi.Pointer<Utf8> output, int capacity);
-typedef _ManagerEventC = ffi.Void Function(
-  ffi.Int32 kind, ffi.Int64 id, ffi.Int32 status, ffi.Int64 downloaded,
-  ffi.Int64 total, ffi.Int32 hasError, ffi.Pointer<ffi.Void> userData,
-);
-typedef _ManagerEventDart = void Function(
-  int kind, int id, int status, int downloaded, int total, int hasError,
-  ffi.Pointer<ffi.Void> userData,
-);
-typedef _SetManagerEventC = ffi.Void Function(
-  ffi.Pointer<ffi.NativeFunction<_ManagerEventC>> callback, ffi.Pointer<ffi.Void> userData,
-);
-typedef _SetManagerEventDart = void Function(
-  ffi.Pointer<ffi.NativeFunction<_ManagerEventC>> callback, ffi.Pointer<ffi.Void> userData,
-);
-
-typedef NdmManagerEventHandler = void Function(
-  int kind, int id, int status, int downloaded, int total, bool hasError,
-);
-
 class ClassifiedMedia {
   final String group; // Video / Audio / Streams / Files
   final String format; // MP4 / M4A / HLS / DASH / ZIP
@@ -753,9 +734,6 @@ class NdmFfi {
   static _ManagerIdDart? _fnManagerCancel;
   static _ManagerRemoveDart? _fnManagerRemove;
   static _ManagerJsonDart? _fnManagerGetItemsJson;
-  static _SetManagerEventDart? _fnSetManagerEventCallback;
-  static ffi.NativeCallable<_ManagerEventC>? _managerNativeCallable;
-  static NdmManagerEventHandler? _managerEventHandler;
 
   static bool get isLoaded {
     _ensureLoaded();
@@ -1019,9 +997,6 @@ class NdmFfi {
         _fnManagerCancel = _lib!.lookup<ffi.NativeFunction<_ManagerIdC>>('ndm_manager_cancel').asFunction();
         _fnManagerRemove = _lib!.lookup<ffi.NativeFunction<_ManagerRemoveC>>('ndm_manager_remove').asFunction();
         _fnManagerGetItemsJson = _lib!.lookup<ffi.NativeFunction<_ManagerJsonC>>('ndm_manager_get_items_json').asFunction();
-        _fnSetManagerEventCallback = _lib!
-            .lookup<ffi.NativeFunction<_SetManagerEventC>>('ndm_manager_set_event_callback')
-            .asFunction();
       }
     } catch (_) {
       _lib = null;
@@ -2364,21 +2339,4 @@ class NdmFfi {
     } finally { calloc.free(output); }
   }
 
-  static void _receiveManagerEvent(int kind, int id, int status, int downloaded, int total,
-      int hasError, ffi.Pointer<ffi.Void> userData) {
-    _managerEventHandler?.call(kind, id, status, downloaded, total, hasError != 0);
-  }
-
-  static void registerManagerEventCallback(NdmManagerEventHandler? callback) {
-    _ensureLoaded();
-    final setCallback = _fnSetManagerEventCallback;
-    if (setCallback == null) return;
-    _managerEventHandler = callback;
-    if (callback == null) {
-      setCallback(ffi.nullptr, ffi.nullptr);
-      return;
-    }
-    _managerNativeCallable ??= ffi.NativeCallable<_ManagerEventC>.listener(_receiveManagerEvent);
-    setCallback(_managerNativeCallable!.nativeFunction, ffi.nullptr);
-  }
 }
