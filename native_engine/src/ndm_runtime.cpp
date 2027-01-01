@@ -293,14 +293,6 @@ protected:
         const int32_t result = ndm_http_get_to_file(download_id >= 0 ? download_id : static_cast<int64_t>(sequence),
             request.url.c_str(), headers.str().c_str(), path.c_str(), range_start, range_end, speed_limit, 0, &status, &written);
         if (result != 0) throw std::runtime_error("native HTTP transport failed: " + std::to_string(result));
-        struct Body {
-            explicit Body(std::filesystem::path value) : path(std::move(value)), stream(path, std::ios::binary) {}
-            std::filesystem::path path;
-            std::ifstream stream;
-            std::mutex mutex;
-        };
-        auto body = std::make_shared<Body>(path);
-        if (!body->stream) { std::filesystem::remove(path, ec); throw std::runtime_error("cannot open HTTP response body"); }
         HttpResponseInfo info;
         info.status_code = status;
         info.request_url = request.url;
@@ -312,6 +304,14 @@ protected:
             std::filesystem::remove(path, ec);
             return {std::move(info), {}, written};
         }
+        struct Body {
+            explicit Body(std::filesystem::path value) : path(std::move(value)), stream(path, std::ios::binary) {}
+            std::filesystem::path path;
+            std::ifstream stream;
+            std::mutex mutex;
+        };
+        auto body = std::make_shared<Body>(path);
+        if (!body->stream) { std::filesystem::remove(path, ec); throw std::runtime_error("cannot open HTTP response body"); }
         HttpSource source;
         source.read = [body](uint8_t* target, size_t size) {
             std::lock_guard<std::mutex> lock(body->mutex);
