@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
 import '../widgets/neo_card.dart';
@@ -37,18 +37,18 @@ class _CategoriesScreenState extends State<CategoriesScreen> {
   @override
   void initState() {
     super.initState();
-    _categories = NdmStorage.loadCategories();
+    _categories = NdmPrefs.loadCategories();
   }
 
   void _save() {
-    NdmStorage.saveCategories(_categories);
+    NdmPrefs.saveCategories(_categories);
   }
 
   void _openCategoryEditor({StoredCategoryRule? existing}) {
     final nameCtrl = TextEditingController(text: existing?.name ?? '');
     final typesCtrl = TextEditingController(text: existing?.fileTypes ?? '');
     final urlsCtrl = TextEditingController(text: existing?.urlPatterns ?? '');
-    String folder = existing?.defaultFolder ?? NdmStorage.defaultFolder;
+    String folder = existing?.defaultFolder ?? NdmPrefs.defaultFolder;
     int iconIndex = existing?.iconIndex ?? 27;
     bool useTypes = typesCtrl.text.isNotEmpty || existing == null;
     bool useUrls = urlsCtrl.text.isNotEmpty;

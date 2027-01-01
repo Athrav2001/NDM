@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../engine/ndm_ffi.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../models/demo_models.dart';
 import '../screens/categories_screen.dart';
 import '../theme/neo_themes.dart';
@@ -129,12 +129,12 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
     _isBatch = widget.initialBatch;
     _urlCtrl = TextEditingController(text: widget.initialUrl);
     _nameCtrl = TextEditingController(text: widget.initialName);
-    _useCategory = NdmStorage.useCategoryByDefault;
-    _categories = NdmStorage.loadCategories();
-    _recentFolders = NdmStorage.loadRecentFolders();
-    _selectedFolder = NdmStorage.defaultFolder;
+    _useCategory = NdmPrefs.useCategoryByDefault;
+    _categories = NdmPrefs.loadCategories();
+    _recentFolders = NdmPrefs.loadRecentFolders();
+    _selectedFolder = NdmPrefs.defaultFolder;
     _selectedCategory = _categories.isNotEmpty ? _categories.first.name : 'General';
-    final defThreads = widget.initialThreads ?? NdmStorage.defaultThreads;
+    final defThreads = widget.initialThreads ?? NdmPrefs.defaultThreads;
     _threads = defThreads.toDouble();
     _extraConfig = ExtraConfigData(threads: defThreads);
 
@@ -157,33 +157,12 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
         : url.trim().split('/').last.split('?').first;
     StoredCategoryRule? rule;
     if (NdmFfi.isLoaded) {
-      for (final candidate in _categories) {
-        final fileTypes = candidate.fileTypes
-            .split(RegExp(r'[\s,;]+'))
-            .where((value) => value.isNotEmpty)
-            .toList();
-        final urlPatterns = candidate.urlPatterns
-            .split(RegExp(r'[\n\r,;]+'))
-            .map((value) => value.trim())
-            .where((value) => value.isNotEmpty)
-            .toList();
-        if (NdmFfi.categoryAccepts(
-          filename: probeName,
-          url: url.trim(),
-          fileTypes: fileTypes,
-          urlPatterns: urlPatterns,
-        )) {
-          rule = candidate;
-          break;
-        }
-      }
-    } else {
-      final matched = NdmFfi.matchCategory(
+      final matched = NdmFfi.matchCategoryExt(
         probeName,
         url.trim(),
-        NdmStorage.buildCategoryExtMapLines(),
+        NdmPrefs.buildCategoryExtMapLines(),
       );
-      if (matched != null) rule = NdmStorage.findCategoryByName(matched);
+      if (matched.isNotEmpty) rule = NdmPrefs.findCategoryByName(matched);
     }
     if (rule != null) {
       _selectedCategory = rule.name;
@@ -294,7 +273,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
         _recentFolders.remove(picked);
         _recentFolders.insert(0, picked);
       });
-      NdmStorage.saveRecentFolders(_recentFolders);
+      NdmPrefs.saveRecentFolders(_recentFolders);
     }
   }
 
@@ -669,7 +648,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                               .toList(),
                           onChanged: (v) {
                             if (v == null) return;
-                            final rule = NdmStorage.findCategoryByName(v);
+                            final rule = NdmPrefs.findCategoryByName(v);
                             setState(() {
                               _selectedCategory = v;
                               if (rule != null) _selectedFolder = rule.defaultFolder;
@@ -685,7 +664,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                             MaterialPageRoute(builder: (_) => const CategoriesScreen()),
                           );
                           if (mounted) {
-                            setState(() => _categories = NdmStorage.loadCategories());
+                            setState(() => _categories = NdmPrefs.loadCategories());
                           }
                         },
                         icon: const Icon(Icons.add_rounded),
@@ -714,7 +693,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                         onSelected: (_) => setState(() => _selectedFolder = f),
                         onDeleted: () {
                           setState(() => _recentFolders.remove(f));
-                          NdmStorage.saveRecentFolders(_recentFolders);
+                          NdmPrefs.saveRecentFolders(_recentFolders);
                         },
                       );
                     }).toList(),

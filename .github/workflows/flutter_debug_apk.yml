@@ -83,7 +83,6 @@ jobs:
           cp android_glue/BootReceiver.kt "$KDIR/BootReceiver.kt"
           cp android_glue/YtDlpBridge.kt "$KDIR/YtDlpBridge.kt"
           cp android_glue/FfmpegBridge.kt "$KDIR/FfmpegBridge.kt"
-          cp android_glue/NdmAdBlocker.kt "$KDIR/NdmAdBlocker.kt"
           cp android_glue/NdmNativeWebView.kt "$KDIR/NdmNativeWebView.kt"
           cp android_glue/file_paths.xml flutter_app/android/app/src/main/res/xml/file_paths.xml
           cp -R android_glue/res/. flutter_app/android/app/src/main/res/

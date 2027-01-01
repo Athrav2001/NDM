@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../engine/ndm_ffi.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
 import '../widgets/extra_config_sheet.dart';
@@ -21,7 +21,7 @@ class MultiDownloadCandidate {
     this.isHls = false,
     this.selected = true,
     ExtraConfigData? extraConfig,
-  }) : extraConfig = extraConfig ?? ExtraConfigData(threads: NdmStorage.defaultThreads);
+  }) : extraConfig = extraConfig ?? ExtraConfigData(threads: NdmPrefs.defaultThreads);
 }
 
 class AddMultiDownloadScreen extends StatefulWidget {
@@ -51,9 +51,9 @@ class _AddMultiDownloadScreenState extends State<AddMultiDownloadScreen> {
   void initState() {
     super.initState();
     _items = widget.candidates;
-    _categories = NdmStorage.loadCategories();
+    _categories = NdmPrefs.loadCategories();
     _selectedCategory = _categories.isNotEmpty ? _categories.first.name : 'General';
-    _selectedFolder = NdmStorage.defaultFolder;
+    _selectedFolder = NdmPrefs.defaultFolder;
   }
 
   List<MultiDownloadCandidate> get _filtered {
@@ -166,7 +166,7 @@ class _AddMultiDownloadScreenState extends State<AddMultiDownloadScreen> {
                             .toList(),
                         onChanged: (v) {
                           if (v == null) return;
-                          final rule = NdmStorage.findCategoryByName(v);
+                          final rule = NdmPrefs.findCategoryByName(v);
                           setState(() {
                             _selectedCategory = v;
                             if (rule != null) _selectedFolder = rule.defaultFolder;

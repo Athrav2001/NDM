@@ -79,7 +79,7 @@ class DemoPart {
 }
 
 class DemoDownload {
-  final int id;
+  int id;
   String name;
   String url;
   final String kind; // HTTP / HLS
@@ -106,9 +106,6 @@ class DemoDownload {
   String referer;
   String username;
   String password;
-  String checksumAlgorithm; // MD5 / SHA-1 / SHA-256 / SHA-512
-  String expectedChecksum;
-  String calculatedChecksum;
   String onCompletion; // Do Nothing / Open File / Open Folder
   int duplicateStrategy; // 0=AddNumbered, 1=Override, 2=Abort
   bool useFfmpegMp4Conversion;
@@ -153,9 +150,6 @@ class DemoDownload {
     this.referer = '',
     this.username = '',
     this.password = '',
-    this.checksumAlgorithm = 'SHA-256',
-    this.expectedChecksum = '',
-    this.calculatedChecksum = '',
     this.onCompletion = 'Do Nothing',
     this.duplicateStrategy = 0,
     this.useFfmpegMp4Conversion = true,

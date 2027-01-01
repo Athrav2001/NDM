@@ -1,16 +1,26 @@
 package com.neo.ndm
 
-/** Small JNI surface over the ndm_* C API used by Android service code. */
-class NativeEngineBridge {
-    companion object {
-        init {
-            System.loadLibrary("ndm_engine")
-        }
+/** Thin JNI bridge over the C++20 libndm_engine.so runtime and AdBlock Ex. */
+object NativeEngineBridge {
+    init {
+        System.loadLibrary("ndm_engine")
     }
 
     external fun engineVersion(): String
     external fun shouldKeepAliveService(activeDownloads: Int, mergingCount: Int, ytdlpExtracting: Int): Boolean
-    external fun categoryAccepts(filename: String, url: String, fileTypesLines: String, urlPatternsLines: String): Boolean
-    external fun perHostSettingsMatch(host: String, hostPatternsLines: String): Int
-    external fun dispatchCompletionEvent(eventKind: Int, objectId: Long)
+
+    external fun nativeManagerInit(storageDir: String): Int
+    external fun nativeManagerRecover(): Int
+    external fun nativeHasRecoverableRecords(storageDir: String): Boolean
+    external fun nativeManagerShutdown()
+    external fun nativeManagerPause(id: Long): Int
+    external fun nativeManagerResume(id: Long): Int
+    external fun nativeManagerCancel(id: Long): Int
+
+    external fun nativeAdBlockLoadRules(rulesText: String): Int
+    external fun nativeAdBlockShouldBlockEx(
+        requestUrl: String,
+        pageUrl: String,
+        isMainFrame: Boolean,
+    ): Boolean
 }

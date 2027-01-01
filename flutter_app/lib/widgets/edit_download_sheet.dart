@@ -19,8 +19,6 @@ class EditDownloadSheet extends StatefulWidget {
     required String referer,
     required String username,
     required String password,
-    required String checksumAlgorithm,
-    required String checksumValue,
     required bool useFfmpegMp4Conversion,
   }) onSave;
 
@@ -56,8 +54,6 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
     _threads = it.threads.toDouble().clamp(1, 32);
     _extraConfig = ExtraConfigData(
       speedLimitKb: it.speedLimitKb,
-      checksumAlgorithm: it.checksumAlgorithm,
-      checksumValue: it.expectedChecksum,
       threads: it.threads,
       username: it.username,
       password: it.password,
@@ -292,8 +288,6 @@ class _EditDownloadSheetState extends State<EditDownloadSheet> {
                         referer: _extraConfig.downloadPage,
                         username: _extraConfig.username,
                         password: _extraConfig.password,
-                        checksumAlgorithm: _extraConfig.checksumAlgorithm,
-                        checksumValue: _extraConfig.checksumValue,
                         useFfmpegMp4Conversion: _extraConfig.useFfmpegMp4Conversion,
                       );
                       Navigator.pop(context);

@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../engine/ndm_android_bridge.dart';
 import '../engine/ndm_ffi.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/active_now_carousel.dart';
@@ -11,7 +11,6 @@ import '../widgets/edit_download_sheet.dart';
 import '../widgets/neo_card.dart';
 import '../widgets/neo_dialogs.dart';
 import 'categories_screen.dart';
-import 'file_checksum_screen.dart';
 
 String _downloadProgressSummary(DemoDownload item) {
   final percent = item.progress > 0 || item.isRunning ? '${(item.progress * 100).round()}% • ' : '';
@@ -112,8 +111,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           required String referer,
           required String username,
           required String password,
-          required String checksumAlgorithm,
-          required String checksumValue,
           required bool useFfmpegMp4Conversion,
         }) {
           item.url = url;
@@ -125,8 +122,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           item.referer = referer;
           item.username = username;
           item.password = password;
-          item.checksumAlgorithm = checksumAlgorithm;
-          item.expectedChecksum = checksumValue;
           item.useFfmpegMp4Conversion = useFfmpegMp4Conversion;
           widget.onRename(item, name);
         },
@@ -143,7 +138,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   Future<void> _moveSelectedToCategory(List<DemoDownload> selected) async {
-    final cats = NdmStorage.loadCategories();
+    final cats = NdmPrefs.loadCategories();
     final chosen = await showModalBottomSheet<StoredCategoryRule>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -251,19 +246,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     Navigator.pop(ctx);
                     Navigator.of(context).push(
                       MaterialPageRoute(builder: (_) => const CategoriesScreen()),
-                    );
-                  },
-                ),
-                ListTile(
-                  leading: Icon(Icons.verified_user_outlined, color: p.statusCompleted),
-                  title: const Text('File Checksum'),
-                  subtitle: const Text('Verify MD5, SHA-1, SHA-256 or SHA-512'),
-                  onTap: () {
-                    Navigator.pop(ctx);
-                    Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => FileChecksumScreen(items: widget.downloads),
-                      ),
                     );
                   },
                 ),
@@ -788,13 +770,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               case 'edit':
                 if (first != null) _openEdit(first);
                 break;
-              case 'checksum':
-                Navigator.of(context).push(
-                  MaterialPageRoute(
-                    builder: (_) => FileChecksumScreen(items: selected),
-                  ),
-                );
-                break;
             }
           },
           itemBuilder: (_) => const [
@@ -810,7 +785,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             PopupMenuItem(value: 'copy_link', child: Text('Copy Link')),
             PopupMenuItem(value: 'copy_curl', child: Text('Copy as cURL')),
             PopupMenuItem(value: 'edit', child: Text('Edit Download')),
-            PopupMenuItem(value: 'checksum', child: Text('File Checksum')),
           ],
         ),
       ],

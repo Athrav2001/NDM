@@ -5,37 +5,17 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+find_package(Threads REQUIRED)
+
 add_library(ndm_engine SHARED
-    src/aes128.cpp
-    src/categories.cpp
-    src/completion_actions.cpp
-    src/core_utils.cpp
-    src/dest_writer.cpp
-    src/destination.cpp
-    src/download_manager.cpp
-    src/download_monitor.cpp
-    src/exceptions.cpp
+    src/http_engine.cpp
+    src/hls_engine.cpp
+    src/storage_io.cpp
+    src/download_runtime.cpp
     src/extractors.cpp
-    src/file_database.cpp
-    src/file_policy.cpp
-    src/ffi_shared.cpp
-    src/crypto_hash.cpp
-    src/download_scheduler.cpp
-    src/hls_parser.cpp
-    src/http_transport.cpp
-    src/http_response_info.cpp
-    src/http_client.cpp
-    src/http_download.cpp
-    src/hls_download.cpp
+    src/browser_core.cpp
+    src/bridge_api.cpp
     src/jni_bridge.cpp
-    src/keyed_lock.cpp
-    src/native_logger.cpp
-    src/ndm_engine.cpp
-    src/og_parity.cpp
-    src/part_engine.cpp
-    src/part_downloader.cpp
-    src/queue_manager.cpp
-    src/queue_domain.cpp
 )
 
 target_include_directories(ndm_engine PUBLIC
@@ -49,7 +29,9 @@ target_compile_options(ndm_engine PRIVATE
     -fvisibility=hidden
 )
 
+target_link_libraries(ndm_engine PRIVATE Threads::Threads)
+
 if(ANDROID)
     find_library(log-lib log)
-    target_link_libraries(ndm_engine ${log-lib})
+    target_link_libraries(ndm_engine PRIVATE ${log-lib})
 endif()

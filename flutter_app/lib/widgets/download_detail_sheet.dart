@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import '../engine/ndm_android_bridge.dart';
-import '../engine/ndm_ffi.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import 'active_now_carousel.dart';
@@ -31,8 +30,6 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
   late bool _speedLimitEnabled;
   late double _speedLimitKb;
   late String _onCompletion;
-  late final TextEditingController _checksumCtrl;
-  String? _checksumResult;
 
   @override
   void initState() {
@@ -40,13 +37,6 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
     _speedLimitEnabled = widget.item.speedLimitKb > 0;
     _speedLimitKb = (widget.item.speedLimitKb > 0 ? widget.item.speedLimitKb : 512).toDouble();
     _onCompletion = widget.item.onCompletion;
-    _checksumCtrl = TextEditingController(text: widget.item.expectedChecksum);
-  }
-
-  @override
-  void dispose() {
-    _checksumCtrl.dispose();
-    super.dispose();
   }
 
   @override
@@ -416,67 +406,6 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
         _infoRow(p, 'Speed', item.speedLabel),
         _infoRow(p, 'Time Left', item.etaLabel),
         _infoRow(p, 'Resume Support', item.resumeSupport),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _checksumCtrl,
-          style: TextStyle(color: p.textPrimary, fontSize: 12),
-          onChanged: (v) {
-            item.expectedChecksum = v.trim();
-            widget.onChanged?.call();
-          },
-          decoration: InputDecoration(
-            labelText: '${item.checksumAlgorithm} Checksum',
-            hintText: 'Paste expected hash or tap Verify',
-            suffixIcon: TextButton(
-              onPressed: () {
-                if (item.status != DownloadStatus.completed) {
-                  setState(() => _checksumResult = 'Finish downloading before verifying.');
-                  return;
-                }
-                final hash = NdmFfi.computeFileChecksum(item.fullPath, item.checksumAlgorithm);
-                setState(() {
-                  if (hash == null) {
-                    _checksumResult = 'File not found on disk (${item.fullPath}).';
-                  } else {
-                    item.calculatedChecksum = hash;
-                    final expected = _checksumCtrl.text.trim().toLowerCase();
-                    if (expected.isEmpty) {
-                      _checksumResult = '${item.checksumAlgorithm}: $hash';
-                    } else if (expected == hash.toLowerCase()) {
-                      _checksumResult = 'MATCH ✓ ($hash)';
-                    } else {
-                      _checksumResult = 'MISMATCH ✗\nGot: $hash';
-                    }
-                    widget.onChanged?.call();
-                  }
-                });
-              },
-              child: const Text('Verify'),
-            ),
-            filled: true,
-            fillColor: p.surfaceAlt,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(NeoRadii.defaultRounded),
-              borderSide: BorderSide(color: p.cardBorder),
-            ),
-          ),
-        ),
-        if (_checksumResult != null) ...[
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SelectableText(
-              _checksumResult!,
-              style: TextStyle(
-                color: _checksumResult!.startsWith('MISMATCH') ||
-                        _checksumResult!.startsWith('File not')
-                    ? p.statusError
-                    : p.statusCompleted,
-                fontSize: 12,
-              ),
-            ),
-          ),
-        ],
       ],
     );
   }

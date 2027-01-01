@@ -5,7 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../engine/ndm_android_bridge.dart';
 import '../engine/ndm_ffi.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
@@ -38,13 +38,13 @@ bool _autoUpdatingAdBlockLists = false;
 const int _adBlockUpdateIntervalMs = 7 * 24 * 60 * 60 * 1000;
 
 Future<int> reloadAdBlockEngineFromDisk() async {
-  final lists = NdmStorage.loadAdBlockLists();
+  final lists = NdmPrefs.loadAdBlockLists();
   NdmFfi.clearAdBlockRules();
   int loaded = NdmFfi.appendAdBlockRules(kStarterAdBlockRules);
   final hosts = <String>{..._extractBlockedHosts(kStarterAdBlockRules)};
   for (final l in lists) {
     if (!l.enabled || l.url.isEmpty) continue;
-    final cached = await NdmStorage.loadAdBlockRuleCache(l.url);
+    final cached = await NdmPrefs.loadAdBlockRuleCache(l.url);
     if (cached != null && cached.isNotEmpty) {
       loaded += NdmFfi.appendAdBlockRules(cached);
       hosts.addAll(_extractBlockedHosts(cached));
@@ -56,29 +56,29 @@ Future<int> reloadAdBlockEngineFromDisk() async {
 }
 
 Future<void> _autoUpdateAdBlockListsIfDue() async {
-  if (!NdmStorage.adBlockAutoUpdate || _autoUpdatingAdBlockLists) return;
+  if (!NdmPrefs.adBlockAutoUpdate || _autoUpdatingAdBlockLists) return;
   final nowMs = DateTime.now().millisecondsSinceEpoch;
-  final lastUpdateMs = NdmStorage.getDoubleSetting('ndm_adblock_last_sync_epoch', 0).round();
+  final lastUpdateMs = NdmPrefs.getDoubleSetting('ndm_adblock_last_sync_epoch', 0).round();
   if (lastUpdateMs > 0 && nowMs - lastUpdateMs < _adBlockUpdateIntervalMs) return;
   _autoUpdatingAdBlockLists = true;
   try {
-    final lists = NdmStorage.loadAdBlockLists();
+    final lists = NdmPrefs.loadAdBlockLists();
     var updated = false;
     for (final list in lists.where((entry) => entry.enabled && entry.url.isNotEmpty)) {
       final text = await _fetchAdBlockList(list.url);
       if (text == null || text.isEmpty) continue;
-      await NdmStorage.saveAdBlockRuleCache(list.url, text);
+      await NdmPrefs.saveAdBlockRuleCache(list.url, text);
       list.rulesCount = _countAdBlockRules(text);
       final now = DateTime.now();
       list.lastUpdated = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
       updated = true;
     }
     if (updated) {
-      await NdmStorage.saveAdBlockLists(lists);
+      await NdmPrefs.saveAdBlockLists(lists);
       final now = DateTime.now();
       final label = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-      await NdmStorage.setStringSetting('ndm_adblock_last_sync', label);
-      await NdmStorage.setDoubleSetting('ndm_adblock_last_sync_epoch', now.millisecondsSinceEpoch.toDouble());
+      await NdmPrefs.setStringSetting('ndm_adblock_last_sync', label);
+      await NdmPrefs.setDoubleSetting('ndm_adblock_last_sync_epoch', now.millisecondsSinceEpoch.toDouble());
       await _applyCachedAdBlockRules(lists);
     }
   } catch (_) {
@@ -92,7 +92,7 @@ Future<String?> _fetchAdBlockList(String url) async {
   final uri = Uri.tryParse(url);
   if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) return null;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-  if (NdmStorage.ignoreSslCertificates) {
+  if (NdmPrefs.ignoreSslCertificates) {
     client.badCertificateCallback = (_, __, ___) => true;
   }
   try {
@@ -127,7 +127,7 @@ Future<int> _applyCachedAdBlockRules(List<DemoAdBlockList> lists) async {
   final hosts = <String>{..._extractBlockedHosts(kStarterAdBlockRules)};
   for (final list in lists) {
     if (!list.enabled || list.url.isEmpty) continue;
-    final cached = await NdmStorage.loadAdBlockRuleCache(list.url);
+    final cached = await NdmPrefs.loadAdBlockRuleCache(list.url);
     if (cached == null || cached.isEmpty) continue;
     loaded += NdmFfi.appendAdBlockRules(cached);
     hosts.addAll(_extractBlockedHosts(cached));
@@ -195,9 +195,9 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
   @override
   void initState() {
     super.initState();
-    _lists = NdmStorage.loadAdBlockLists();
-    _autoUpdate = NdmStorage.adBlockAutoUpdate;
-    _lastUpdate = NdmStorage.getStringSetting('ndm_adblock_last_sync', 'Not synced');
+    _lists = NdmPrefs.loadAdBlockLists();
+    _autoUpdate = NdmPrefs.adBlockAutoUpdate;
+    _lastUpdate = NdmPrefs.getStringSetting('ndm_adblock_last_sync', 'Not synced');
     _syncEngineCount();
   }
 
@@ -218,7 +218,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
     final uri = Uri.tryParse(url);
     if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) return null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
-    if (NdmStorage.ignoreSslCertificates) {
+    if (NdmPrefs.ignoreSslCertificates) {
       client.badCertificateCallback = (_, __, ___) => true;
     }
     try {
@@ -261,7 +261,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
     for (final src in targets) {
       final text = await _fetchFilterList(src.url);
       if (text != null && text.isNotEmpty) {
-        await NdmStorage.saveAdBlockRuleCache(src.url, text);
+        await NdmPrefs.saveAdBlockRuleCache(src.url, text);
         src.rulesCount = _countNetworkRules(text);
         final now = DateTime.now();
         src.lastUpdated = '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
@@ -271,14 +271,14 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
       }
     }
 
-    await NdmStorage.saveAdBlockLists(_lists);
+    await NdmPrefs.saveAdBlockLists(_lists);
     final total = await reloadAdBlockEngineFromDisk();
     final nowLabel = success > 0
         ? '${DateTime.now().hour.toString().padLeft(2, '0')}:${DateTime.now().minute.toString().padLeft(2, '0')}'
         : _lastUpdate;
     if (success > 0) {
-      await NdmStorage.setStringSetting('ndm_adblock_last_sync', nowLabel);
-      await NdmStorage.setDoubleSetting(
+      await NdmPrefs.setStringSetting('ndm_adblock_last_sync', nowLabel);
+      await NdmPrefs.setDoubleSetting(
         'ndm_adblock_last_sync_epoch',
         DateTime.now().millisecondsSinceEpoch.toDouble(),
       );
@@ -352,7 +352,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
           _statusBanner = 'Added source "$n" — tap Force Update to download.';
         }
       });
-      await NdmStorage.saveAdBlockLists(_lists);
+      await NdmPrefs.saveAdBlockLists(_lists);
       await _syncEngineCount();
     }
   }
@@ -381,7 +381,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
                     _autoUpdate = !_autoUpdate;
                     _statusBanner = 'Auto Update turned ${_autoUpdate ? "ON" : "OFF"}.';
                   });
-                  await NdmStorage.setBoolSetting('ndm_adblock_auto', _autoUpdate);
+                  await NdmPrefs.setBoolSetting('ndm_adblock_auto', _autoUpdate);
                 } else if (v == 'force') {
                   await _forceUpdateSources();
                 } else if (v == 'add') {
@@ -482,7 +482,7 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
                       value: list.enabled,
                       onChanged: (v) async {
                         setState(() => list.enabled = v);
-                        await NdmStorage.saveAdBlockLists(_lists);
+                        await NdmPrefs.saveAdBlockLists(_lists);
                         await _syncEngineCount();
                       },
                     ),
@@ -498,8 +498,8 @@ class _AdBlockScreenState extends State<AdBlockScreen> {
                             _lists.remove(list);
                             _statusBanner = 'Removed "${list.name}".';
                           });
-                          await NdmStorage.deleteAdBlockRuleCache(list.url);
-                          await NdmStorage.saveAdBlockLists(_lists);
+                          await NdmPrefs.deleteAdBlockRuleCache(list.url);
+                          await NdmPrefs.saveAdBlockLists(_lists);
                           await _syncEngineCount();
                         }
                       },

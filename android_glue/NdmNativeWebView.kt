@@ -235,7 +235,7 @@ class NdmNativeWebView(
                 // Real sub-resource AdBlock (OG AdBlocker.kt parity)
                 if (adBlockEnabled &&
                     !isCriticalBrowsingRequest(url, currentPageUrl) &&
-                    NdmAdBlocker.shouldBlock(url, currentPageUrl, req.isForMainFrame)
+                    NativeEngineBridge.nativeAdBlockShouldBlockEx(url, currentPageUrl, req.isForMainFrame)
                 ) {
                     mainHandler.post {
                         channel.invokeMethod("onAdBlocked", mapOf("url" to url))

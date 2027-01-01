@@ -1,48 +1,355 @@
+#include "ndm_core.hpp"
 #include "ndm_engine.h"
+
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
 
 #if defined(__ANDROID__)
 #include <jni.h>
-#include <string>
+#endif
 
+namespace ndm::core {
+
+#if defined(__ANDROID__)
 namespace {
-std::string from_java(JNIEnv* env, jstring value) {
-    if (!value) return {};
-    const char* chars = env->GetStringUTFChars(value, nullptr);
-    if (!chars) return {};
-    std::string result(chars);
-    env->ReleaseStringUTFChars(value, chars);
-    return result;
+
+JavaVM* g_vm = nullptr;
+
+bool clear_jni_exception(JNIEnv* env) {
+    if (!env->ExceptionCheck()) return false;
+    env->ExceptionClear();
+    return true;
 }
+
+struct EnvScope {
+    JNIEnv* env = nullptr;
+    bool attached = false;
+
+    EnvScope() {
+        if (!g_vm) return;
+        void* raw = nullptr;
+        const jint st = g_vm->GetEnv(&raw, JNI_VERSION_1_6);
+        if (st == JNI_OK) {
+            env = static_cast<JNIEnv*>(raw);
+        } else if (st == JNI_EDETACHED && g_vm->AttachCurrentThread(&env, nullptr) == JNI_OK) {
+            attached = true;
+        }
+    }
+
+    ~EnvScope() {
+        if (attached && g_vm) g_vm->DetachCurrentThread();
+    }
+};
+
+std::string from_jstring(JNIEnv* env, jstring js) {
+    if (!js) return "";
+    const char* chars = env->GetStringUTFChars(js, nullptr);
+    if (!chars) return "";
+    std::string out(chars);
+    env->ReleaseStringUTFChars(js, chars);
+    return out;
+}
+
+void capture_response_headers(JNIEnv* env, jobject conn, jclass http_class, HttpResponse& resp) {
+    const jmethodID get_key = env->GetMethodID(http_class, "getHeaderFieldKey", "(I)Ljava/lang/String;");
+    const jmethodID get_val = env->GetMethodID(http_class, "getHeaderField", "(I)Ljava/lang/String;");
+    if (!get_key || !get_val || clear_jni_exception(env)) return;
+
+    // Day-1 fix [b]: capture ALL response headers (Accept-Ranges, Content-Range, ETag,
+    // Last-Modified, Content-Disposition, Content-Type, Location, etc.)
+    for (jint i = 0; i < 128; ++i) {
+        jstring jval = static_cast<jstring>(env->CallObjectMethod(conn, get_val, i));
+        if (clear_jni_exception(env)) break;
+        jstring jkey = static_cast<jstring>(env->CallObjectMethod(conn, get_key, i));
+        if (clear_jni_exception(env)) {
+            if (jval) env->DeleteLocalRef(jval);
+            break;
+        }
+        if (!jkey && !jval) break;
+        if (jkey && jval) {
+            const std::string k = trim(from_jstring(env, jkey));
+            const std::string v = trim(from_jstring(env, jval));
+            if (!k.empty() && !v.empty()) {
+                resp.headers[k] = v;
+            }
+        }
+        if (jkey) env->DeleteLocalRef(jkey);
+        if (jval) env->DeleteLocalRef(jval);
+    }
+}
+
+} // namespace
+
+HttpResponse android_jni_http_execute(
+    const HttpRequest& req,
+    const std::shared_ptr<std::atomic_bool>& cancel_token,
+    const HttpChunkCallback& on_chunk
+) {
+    HttpResponse resp;
+    resp.final_url = req.url;
+
+    EnvScope scope;
+    JNIEnv* env = scope.env;
+    if (!env) {
+        resp.error_code = -2;
+        resp.error_message = "JNIEnv unavailable";
+        return resp;
+    }
+
+    jclass url_cls = env->FindClass("java/net/URL");
+    if (!url_cls || clear_jni_exception(env)) {
+        resp.error_code = -3;
+        resp.error_message = "java.net.URL not found";
+        return resp;
+    }
+    const jmethodID url_ctor = env->GetMethodID(url_cls, "<init>", "(Ljava/lang/String;)V");
+    const jmethodID open_conn = env->GetMethodID(url_cls, "openConnection", "()Ljava/net/URLConnection;");
+    jstring jurl = env->NewStringUTF(req.url.c_str());
+    jobject url_obj = (url_ctor && jurl) ? env->NewObject(url_cls, url_ctor, jurl) : nullptr;
+    jobject conn = (url_obj && open_conn) ? env->CallObjectMethod(url_obj, open_conn) : nullptr;
+    if (!conn || clear_jni_exception(env)) {
+        if (jurl) env->DeleteLocalRef(jurl);
+        if (url_obj) env->DeleteLocalRef(url_obj);
+        env->DeleteLocalRef(url_cls);
+        resp.error_code = -4;
+        resp.error_message = "failed to open URL connection";
+        return resp;
+    }
+
+    jclass http_cls = env->FindClass("java/net/HttpURLConnection");
+    if (!http_cls || !env->IsInstanceOf(conn, http_cls) || clear_jni_exception(env)) {
+        if (http_cls) env->DeleteLocalRef(http_cls);
+        env->DeleteLocalRef(conn);
+        env->DeleteLocalRef(url_obj);
+        env->DeleteLocalRef(jurl);
+        env->DeleteLocalRef(url_cls);
+        resp.error_code = -5;
+        resp.error_message = "not an HttpURLConnection";
+        return resp;
+    }
+
+    const jmethodID set_follow = env->GetMethodID(http_cls, "setInstanceFollowRedirects", "(Z)V");
+    const jmethodID set_ct = env->GetMethodID(http_cls, "setConnectTimeout", "(I)V");
+    const jmethodID set_rt = env->GetMethodID(http_cls, "setReadTimeout", "(I)V");
+    const jmethodID set_method = env->GetMethodID(http_cls, "setRequestMethod", "(Ljava/lang/String;)V");
+    const jmethodID set_prop = env->GetMethodID(http_cls, "setRequestProperty", "(Ljava/lang/String;Ljava/lang/String;)V");
+    const jmethodID get_code = env->GetMethodID(http_cls, "getResponseCode", "()I");
+    const jmethodID get_len = env->GetMethodID(http_cls, "getContentLengthLong", "()J");
+    const jmethodID get_in = env->GetMethodID(http_cls, "getInputStream", "()Ljava/io/InputStream;");
+    const jmethodID get_err = env->GetMethodID(http_cls, "getErrorStream", "()Ljava/io/InputStream;");
+    const jmethodID disconnect = env->GetMethodID(http_cls, "disconnect", "()V");
+
+    // Day-1 fix [c]: disable internal follow so C++20 handles cross-protocol redirects (http <-> https)
+    env->CallVoidMethod(conn, set_follow, JNI_FALSE);
+    env->CallVoidMethod(conn, set_ct, req.connect_timeout_ms);
+    env->CallVoidMethod(conn, set_rt, req.read_timeout_ms);
+
+    if (set_method && !req.method.empty()) {
+        jstring jm = env->NewStringUTF(req.method.c_str());
+        env->CallVoidMethod(conn, set_method, jm);
+        env->DeleteLocalRef(jm);
+    }
+
+    // Day-1 fix [a]: strictly trimmed request headers
+    if (set_prop) {
+        for (const auto& [k, v] : req.headers) {
+            const std::string tk = trim(k);
+            const std::string tv = trim(v);
+            if (tk.empty() || tv.empty()) continue;
+            jstring jk = env->NewStringUTF(tk.c_str());
+            jstring jv = env->NewStringUTF(tv.c_str());
+            env->CallVoidMethod(conn, set_prop, jk, jv);
+            env->DeleteLocalRef(jv);
+            env->DeleteLocalRef(jk);
+        }
+        if (req.range_start >= 0) {
+            std::string rv = "bytes=" + std::to_string(req.range_start) + "-";
+            if (req.range_end >= req.range_start) rv += std::to_string(req.range_end);
+            jstring jk = env->NewStringUTF("Range");
+            jstring jv = env->NewStringUTF(rv.c_str());
+            env->CallVoidMethod(conn, set_prop, jk, jv);
+            env->DeleteLocalRef(jv);
+            env->DeleteLocalRef(jk);
+        }
+    }
+
+    if (clear_jni_exception(env)) {
+        env->CallVoidMethod(conn, disconnect);
+        env->DeleteLocalRef(http_cls);
+        env->DeleteLocalRef(conn);
+        env->DeleteLocalRef(url_obj);
+        env->DeleteLocalRef(jurl);
+        env->DeleteLocalRef(url_cls);
+        resp.error_code = -6;
+        resp.error_message = "failed to configure HTTP request";
+        return resp;
+    }
+
+    const jint status = env->CallIntMethod(conn, get_code);
+    if (clear_jni_exception(env)) {
+        env->CallVoidMethod(conn, disconnect);
+        env->DeleteLocalRef(http_cls);
+        env->DeleteLocalRef(conn);
+        env->DeleteLocalRef(url_obj);
+        env->DeleteLocalRef(jurl);
+        env->DeleteLocalRef(url_cls);
+        resp.error_code = -7;
+        resp.error_message = "network request failed";
+        return resp;
+    }
+    resp.status_code = status;
+    resp.content_length = env->CallLongMethod(conn, get_len);
+    clear_jni_exception(env);
+
+    // Day-1 fix [b]: capture ALL response headers
+    capture_response_headers(env, conn, http_cls, resp);
+
+    // Day-1 fix [d]: live streaming chunk callback (only for non-HEAD, non-redirect, non-error)
+    if (req.method != "HEAD" && status >= 200 && status < 300 && on_chunk) {
+        jobject input = env->CallObjectMethod(conn, get_in);
+        if (input && !clear_jni_exception(env)) {
+            jclass in_cls = env->FindClass("java/io/InputStream");
+            const jmethodID read_id = in_cls ? env->GetMethodID(in_cls, "read", "([BII)I") : nullptr;
+            const jmethodID close_id = in_cls ? env->GetMethodID(in_cls, "close", "()V") : nullptr;
+            constexpr jint kBufSize = 64 * 1024;
+            jbyteArray jbuf = env->NewByteArray(kBufSize);
+            std::vector<uint8_t> native_buf(kBufSize);
+
+            if (in_cls && read_id && close_id && jbuf) {
+                while (true) {
+                    if (cancel_token && cancel_token->load()) {
+                        resp.error_code = -999;
+                        resp.error_message = "cancelled";
+                        break;
+                    }
+                    const jint n = env->CallIntMethod(input, read_id, jbuf, 0, kBufSize);
+                    if (clear_jni_exception(env)) {
+                        resp.error_code = -8;
+                        resp.error_message = "stream read error";
+                        break;
+                    }
+                    if (n < 0) break;
+                    if (n == 0) continue;
+                    env->GetByteArrayRegion(jbuf, 0, n, reinterpret_cast<jbyte*>(native_buf.data()));
+                    if (!on_chunk(native_buf.data(), static_cast<size_t>(n))) {
+                        resp.error_code = (cancel_token && cancel_token->load()) ? -999 : -9;
+                        resp.error_message = "chunk callback aborted";
+                        break;
+                    }
+                }
+                env->CallVoidMethod(input, close_id);
+                clear_jni_exception(env);
+            }
+            if (jbuf) env->DeleteLocalRef(jbuf);
+            if (in_cls) env->DeleteLocalRef(in_cls);
+            env->DeleteLocalRef(input);
+        } else {
+            if (input) env->DeleteLocalRef(input);
+            resp.error_code = -10;
+            resp.error_message = "cannot open input stream";
+        }
+    } else if (status >= 400 && get_err) {
+        jobject err_in = env->CallObjectMethod(conn, get_err);
+        if (err_in) env->DeleteLocalRef(err_in);
+        clear_jni_exception(env);
+    }
+
+    env->CallVoidMethod(conn, disconnect);
+    clear_jni_exception(env);
+    env->DeleteLocalRef(http_cls);
+    env->DeleteLocalRef(conn);
+    env->DeleteLocalRef(url_obj);
+    env->DeleteLocalRef(jurl);
+    env->DeleteLocalRef(url_cls);
+    return resp;
+}
+
+#else
+
+HttpResponse android_jni_http_execute(
+    const HttpRequest& req,
+    const std::shared_ptr<std::atomic_bool>&,
+    const HttpChunkCallback&
+) {
+    HttpResponse resp;
+    resp.final_url = req.url;
+    resp.error_code = -100;
+    resp.error_message = "JNI transport unavailable on non-Android host";
+    return resp;
+}
+
+#endif
+
+} // namespace ndm::core
+
+#if defined(__ANDROID__)
+extern "C" JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
+    ndm::core::g_vm = vm;
+    return JNI_VERSION_1_6;
 }
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_neo_ndm_NativeEngineBridge_engineVersion(JNIEnv* env, jobject) {
     return env->NewStringUTF(ndm_engine_version());
 }
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_neo_ndm_NativeEngineBridge_shouldKeepAliveService(
-    JNIEnv*, jobject, jint active_downloads, jint merging_count, jint ytdlp_extracting) {
-    return ndm_should_keep_alive_service(active_downloads, merging_count, ytdlp_extracting) == 1 ? JNI_TRUE : JNI_FALSE;
+    JNIEnv*, jobject, jint activeDownloads, jint mergingCount, jint ytdlpExtracting
+) {
+    return ndm_should_keep_alive_service(activeDownloads, mergingCount, ytdlpExtracting) != 0
+        ? JNI_TRUE : JNI_FALSE;
 }
-extern "C" JNIEXPORT jboolean JNICALL
-Java_com_neo_ndm_NativeEngineBridge_categoryAccepts(
-    JNIEnv* env, jobject, jstring filename, jstring url, jstring file_types, jstring url_patterns) {
-    const auto name = from_java(env, filename);
-    const auto link = from_java(env, url);
-    const auto types = from_java(env, file_types);
-    const auto patterns = from_java(env, url_patterns);
-    return ndm_category_accepts(name.c_str(), link.c_str(), types.c_str(), patterns.c_str()) == 1 ? JNI_TRUE : JNI_FALSE;
-}
+
 extern "C" JNIEXPORT jint JNICALL
-Java_com_neo_ndm_NativeEngineBridge_perHostSettingsMatch(
-    JNIEnv* env, jobject, jstring host, jstring patterns) {
-    const auto host_text = from_java(env, host);
-    const auto pattern_text = from_java(env, patterns);
-    return ndm_per_host_settings_match(host_text.c_str(), pattern_text.c_str());
+Java_com_neo_ndm_NativeEngineBridge_nativeManagerInit(JNIEnv* env, jobject, jstring dir) {
+    return ndm_manager_init(ndm::core::from_jstring(env, dir).c_str());
 }
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeManagerRecover(JNIEnv*, jobject) {
+    return ndm_manager_recover();
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeHasRecoverableRecords(JNIEnv* env, jobject, jstring dir) {
+    return ndm_manager_has_recoverable_records(ndm::core::from_jstring(env, dir).c_str()) != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
 extern "C" JNIEXPORT void JNICALL
-Java_com_neo_ndm_NativeEngineBridge_dispatchCompletionEvent(
-    JNIEnv*, jobject, jint kind, jlong id) {
-    ndm_dispatch_completion_event(kind, id);
+Java_com_neo_ndm_NativeEngineBridge_nativeManagerShutdown(JNIEnv*, jobject) {
+    ndm_manager_shutdown();
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeManagerPause(JNIEnv*, jobject, jlong id) {
+    return ndm_manager_pause(id);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeManagerResume(JNIEnv*, jobject, jlong id) {
+    return ndm_manager_resume(id);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeManagerCancel(JNIEnv*, jobject, jlong id) {
+    return ndm_manager_cancel(id);
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeAdBlockLoadRules(JNIEnv* env, jobject, jstring rulesText) {
+    const std::string r = ndm::core::from_jstring(env, rulesText);
+    return ndm_adblock_load_rules(r.c_str());
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeAdBlockShouldBlockEx(
+    JNIEnv* env, jobject, jstring reqUrl, jstring pageUrl, jboolean isMainFrame
+) {
+    const std::string r = ndm::core::from_jstring(env, reqUrl);
+    const std::string p = ndm::core::from_jstring(env, pageUrl);
+    return ndm_adblock_should_block_ex(r.c_str(), p.c_str(), isMainFrame ? 1 : 0) == 1 ? JNI_TRUE : JNI_FALSE;
 }
 #endif

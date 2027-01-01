@@ -7,7 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../engine/ndm_android_bridge.dart';
 import '../engine/ndm_ffi.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
@@ -114,7 +114,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _activeTab.title = 'NDM Browser Home';
           _urlCtrl.clear();
         });
-        NdmStorage.saveTabs(_tabs);
+        NdmPrefs.saveTabs(_tabs);
       } else {
         widget.onReturnHome();
       }
@@ -125,7 +125,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           _activeTab.title = 'NDM Browser Home';
           _urlCtrl.clear();
         });
-        NdmStorage.saveTabs(_tabs);
+        NdmPrefs.saveTabs(_tabs);
       } else {
         widget.onReturnHome();
       }
@@ -159,7 +159,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
           final t = args['title'] as String? ?? '';
           if (t.isNotEmpty) {
             setState(() => _activeTab.title = t);
-            NdmStorage.saveTabs(_tabs);
+            NdmPrefs.saveTabs(_tabs);
           }
           break;
         case 'onPageStarted':
@@ -169,7 +169,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             _activeTab.url = u;
             _urlCtrl.text = u;
           });
-          NdmStorage.saveTabs(_tabs);
+          NdmPrefs.saveTabs(_tabs);
           _publishLiveLinks();
           break;
         case 'onPageFinished':
@@ -180,7 +180,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             _urlCtrl.text = u;
             _recordHistoryVisit(u, _activeTab.title);
           });
-          NdmStorage.saveTabs(_tabs);
+          NdmPrefs.saveTabs(_tabs);
           _publishLiveLinks();
           break;
         case 'onUrlChanged':
@@ -191,7 +191,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             _urlCtrl.text = u;
             _recordHistoryVisit(u, _activeTab.title);
           });
-          NdmStorage.saveTabs(_tabs);
+          NdmPrefs.saveTabs(_tabs);
           _nativeWebCh?.invokeMethod('setCurrentUrl', {'url': u});
           _publishLiveLinks();
           break;
@@ -208,7 +208,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             _urlCtrl.text = target;
             _isLoading = true;
           });
-          NdmStorage.saveTabs(_tabs);
+          NdmPrefs.saveTabs(_tabs);
           _nativeLoadUrl(target);
           _publishLiveLinks();
           break;
@@ -255,11 +255,11 @@ class _BrowserScreenState extends State<BrowserScreen> {
   @override
   void initState() {
     super.initState();
-    _adBlockEnabled = NdmStorage.browserAdBlock;
-    _userAgent = NdmStorage.userAgentPreset;
-    _tabs = NdmStorage.loadTabs();
-    _bookmarks = NdmStorage.loadBookmarks();
-    _history = NdmStorage.loadHistory();
+    _adBlockEnabled = NdmPrefs.browserAdBlock;
+    _userAgent = NdmPrefs.userAgentPreset;
+    _tabs = NdmPrefs.loadTabs();
+    _bookmarks = NdmPrefs.loadBookmarks();
+    _history = NdmPrefs.loadHistory();
     _urlCtrl.text = _activeTab.url;
     reloadAdBlockEngineFromDisk();
 
@@ -314,7 +314,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       ),
     );
     if (_history.length > 500) _history.removeRange(500, _history.length);
-    NdmStorage.saveHistory(_history);
+    NdmPrefs.saveHistory(_history);
   }
 
   Future<void> _recordSniffedUrl(String rawUrl, {String headersRaw = ''}) async {
@@ -433,7 +433,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     final headClient = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    if (NdmStorage.ignoreSslCertificates) {
+    if (NdmPrefs.ignoreSslCertificates) {
       headClient.badCertificateCallback = (_, __, ___) => true;
     }
     try {
@@ -453,7 +453,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     }
 
     final rangeClient = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    if (NdmStorage.ignoreSslCertificates) {
+    if (NdmPrefs.ignoreSslCertificates) {
       rangeClient.badCertificateCallback = (_, __, ___) => true;
     }
     try {
@@ -508,7 +508,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _expandHlsVariants(String playlistUrl, String baseTitle) async {
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 12);
-    if (NdmStorage.ignoreSslCertificates) {
+    if (NdmPrefs.ignoreSslCertificates) {
       client.badCertificateCallback = (_, __, ___) => true;
     }
     try {
@@ -519,7 +519,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return;
       }
       final body = await utf8.decodeStream(res);
-      final parsed = NdmFfi.parseHlsPlaylist(body, playlistUrl);
+      final parsed = NdmFfi.parseHlsPlaylistInfo(body, playlistUrl);
       if (parsed == null || !mounted) return;
 
       if (parsed.isMaster) {
@@ -587,7 +587,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         return null;
       }
       final body = await utf8.decodeStream(response);
-      final parsed = NdmFfi.parseHlsPlaylist(body, url);
+      final parsed = NdmFfi.parseHlsPlaylistInfo(body, url);
       return parsed != null && !parsed.isMaster ? parsed : null;
     } catch (_) {
       return null;
@@ -622,7 +622,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
     if (trimmed.isEmpty) return;
     final target = NdmFfi.resolveBrowserInput(
       trimmed,
-      engineId: NdmStorage.searchEngineId,
+      engineId: NdmPrefs.searchEngineId,
     );
 
     setState(() {
@@ -632,7 +632,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _isLoading = true;
       _loadProgress = 0.15;
     });
-    NdmStorage.saveTabs(_tabs);
+    NdmPrefs.saveTabs(_tabs);
     _nativeLoadUrl(target);
     _publishLiveLinks();
   }
@@ -766,7 +766,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             _activeTabIndex = 0;
                             _urlCtrl.clear();
                           });
-                          NdmStorage.saveTabs(_tabs);
+                          NdmPrefs.saveTabs(_tabs);
                           setSheetState(() {});
                         },
                         child: Text('Close All', style: TextStyle(color: p.textSecondary)),
@@ -784,7 +784,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           _activeTabIndex = _tabs.length - 1;
                           _urlCtrl.clear();
                         });
-                        NdmStorage.saveTabs(_tabs);
+                        NdmPrefs.saveTabs(_tabs);
                         Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.add_rounded, size: 18),
@@ -865,7 +865,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                             }
                                             _urlCtrl.text = _activeTab.url;
                                           });
-                                          NdmStorage.saveTabs(_tabs);
+                                          NdmPrefs.saveTabs(_tabs);
                                           setSheetState(() {});
                                         },
                                         child: Padding(
@@ -1015,7 +1015,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
                       onPressed: () {
                         setState(() => _bookmarks.remove(existing));
-                        NdmStorage.saveBookmarks(_bookmarks);
+                        NdmPrefs.saveBookmarks(_bookmarks);
                         Navigator.pop(ctx);
                       },
                       child: Text('Delete', style: TextStyle(color: p.statusError)),
@@ -1045,7 +1045,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                               _bookmarks.insert(0, DemoBookmark(title: t, url: u));
                             }
                           });
-                          NdmStorage.saveBookmarks(_bookmarks);
+                          NdmPrefs.saveBookmarks(_bookmarks);
                         }
                         Navigator.pop(ctx);
                       },
@@ -1113,7 +1113,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                     _activeTabIndex = _tabs.length - 1;
                     _urlCtrl.text = url;
                   });
-                  NdmStorage.saveTabs(_tabs);
+                  NdmPrefs.saveTabs(_tabs);
                   _nativeLoadUrl(url);
                 },
               ),
@@ -1129,7 +1129,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       url: url,
                     ));
                   });
-                  NdmStorage.saveTabs(_tabs);
+                  NdmPrefs.saveTabs(_tabs);
                 },
               ),
               ListTile(
@@ -1184,7 +1184,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                       DemoBookmark(title: title ?? (Uri.tryParse(url)?.host ?? url), url: url),
                     );
                   });
-                  NdmStorage.saveBookmarks(_bookmarks);
+                  NdmPrefs.saveBookmarks(_bookmarks);
                 },
               ),
             ],
@@ -1248,7 +1248,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                                   if (idx >= 0 && idx < _history.length) _history.removeAt(idx);
                                 }
                               });
-                              NdmStorage.saveHistory(_history);
+                              NdmPrefs.saveHistory(_history);
                               setSheetState(() => selectedIndices.clear());
                             },
                             icon: Icon(Icons.delete_outline_rounded, color: p.statusError),
@@ -1257,7 +1257,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                           TextButton(
                             onPressed: () {
                               setState(() => _history.clear());
-                              NdmStorage.saveHistory(_history);
+                              NdmPrefs.saveHistory(_history);
                               setSheetState(() {});
                             },
                             child: const Text('Clear All'),
@@ -1383,7 +1383,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                   subtitle: Text(preset.desc, style: TextStyle(color: p.textSecondary, fontSize: 12)),
                   onTap: () {
                     setState(() => _userAgent = preset.name);
-                    NdmStorage.setUserAgentPreset(preset.name);
+                    NdmPrefs.setUserAgentPreset(preset.name);
                     _nativeSetUserAgent(preset.name, reload: true);
                     Navigator.pop(ctx);
                   },
@@ -1463,7 +1463,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 value: _adBlockEnabled,
                 onChanged: (v) {
                   setState(() => _adBlockEnabled = v);
-                  NdmStorage.setBrowserAdBlock(v);
+                  NdmPrefs.setBrowserAdBlock(v);
                   _nativeWebCh?.invokeMethod('setAdBlock', {'enabled': v});
                   Navigator.pop(ctx);
                 },
@@ -1507,7 +1507,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               if (!mounted) return;
               if (cleared) {
                 setState(_history.clear);
-                await NdmStorage.saveHistory(_history);
+                await NdmPrefs.saveHistory(_history);
               }
               ScaffoldMessenger.of(context).showSnackBar(
                 SnackBar(
@@ -1781,7 +1781,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                             _activeTab.title = 'NDM Browser Home';
                             _urlCtrl.clear();
                           });
-                          NdmStorage.saveTabs(_tabs);
+                          NdmPrefs.saveTabs(_tabs);
                         }
                       },
                       icon: Icon(Icons.home_outlined, color: p.textPrimary),

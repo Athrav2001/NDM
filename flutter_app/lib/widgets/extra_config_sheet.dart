@@ -4,8 +4,6 @@ import 'neo_card.dart';
 
 class ExtraConfigData {
   int speedLimitKb;
-  String checksumAlgorithm; // MD5 / SHA-1 / SHA-256 / SHA-512
-  String checksumValue;
   int threads; // 1..32
   bool useWebpageTitleAsName;
   String username;
@@ -17,8 +15,6 @@ class ExtraConfigData {
 
   ExtraConfigData({
     this.speedLimitKb = 0,
-    this.checksumAlgorithm = 'SHA-256',
-    this.checksumValue = '',
     this.threads = 8,
     this.useWebpageTitleAsName = false,
     this.username = '',
@@ -31,8 +27,6 @@ class ExtraConfigData {
 
   ExtraConfigData copy() => ExtraConfigData(
         speedLimitKb: speedLimitKb,
-        checksumAlgorithm: checksumAlgorithm,
-        checksumValue: checksumValue,
         threads: threads,
         useWebpageTitleAsName: useWebpageTitleAsName,
         username: username,
@@ -78,11 +72,7 @@ class _ExtraConfigSheet extends StatefulWidget {
 }
 
 class _ExtraConfigSheetState extends State<_ExtraConfigSheet> {
-  static const List<String> _algorithms = ['MD5', 'SHA-1', 'SHA-256', 'SHA-512'];
-
   late double _speedLimitKb;
-  late String _checksumAlg;
-  late TextEditingController _checksumCtrl;
   late double _threads;
   late bool _useWebpageTitle;
   late TextEditingController _userCtrl;
@@ -97,8 +87,6 @@ class _ExtraConfigSheetState extends State<_ExtraConfigSheet> {
     super.initState();
     final d = widget.initial;
     _speedLimitKb = d.speedLimitKb.toDouble().clamp(0, 10240);
-    _checksumAlg = d.checksumAlgorithm;
-    _checksumCtrl = TextEditingController(text: d.checksumValue);
     _threads = d.threads.toDouble().clamp(1, 32);
     _useWebpageTitle = d.useWebpageTitleAsName;
     _userCtrl = TextEditingController(text: d.username);
@@ -110,7 +98,6 @@ class _ExtraConfigSheetState extends State<_ExtraConfigSheet> {
 
   @override
   void dispose() {
-    _checksumCtrl.dispose();
     _userCtrl.dispose();
     _passCtrl.dispose();
     _uaCtrl.dispose();
@@ -226,41 +213,6 @@ class _ExtraConfigSheetState extends State<_ExtraConfigSheet> {
             NeoCard(
               borderRadius: NeoRadii.defaultRounded,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Checksum Verification',
-                      style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 13.5)),
-                  const SizedBox(height: 10),
-                  SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: Row(
-                      children: _algorithms.map((alg) {
-                        return Padding(
-                          padding: const EdgeInsets.only(right: 8),
-                          child: ChoiceChip(
-                            label: Text(alg),
-                            selected: _checksumAlg == alg,
-                            onSelected: (_) => setState(() => _checksumAlg = alg),
-                          ),
-                        );
-                      }).toList(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: _checksumCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Expected $_checksumAlg hash (optional)',
-                      prefixIcon: const Icon(Icons.verified_user_outlined),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 12),
-            NeoCard(
-              borderRadius: NeoRadii.defaultRounded,
-              child: Column(
                 children: [
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
@@ -345,8 +297,6 @@ class _ExtraConfigSheetState extends State<_ExtraConfigSheet> {
                     context,
                     ExtraConfigData(
                       speedLimitKb: _speedLimitKb.round(),
-                      checksumAlgorithm: _checksumAlg,
-                      checksumValue: _checksumCtrl.text.trim(),
                       threads: _threads.round(),
                       useWebpageTitleAsName: _useWebpageTitle,
                       username: _userCtrl.text.trim(),

@@ -130,7 +130,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "setAdBlockHosts" -> {
                     val hosts = call.argument<List<String>>("hosts") ?: emptyList()
-                    NdmAdBlocker.setDynamicHosts(hosts)
+                    NativeEngineBridge.nativeAdBlockLoadRules(hosts.joinToString("\n"))
                     result.success(true)
                 }
                 "getInitialSharedUrl" -> {

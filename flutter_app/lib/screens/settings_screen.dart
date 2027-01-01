@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
 import '../engine/ndm_android_bridge.dart';
-import '../engine/ndm_storage.dart';
+import '../engine/ndm_prefs.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
 import '../widgets/neo_card.dart';
-import '../widgets/proxy_config_dialog.dart';
 import 'categories_screen.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -45,7 +44,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late double _maxRetries;
   late bool _dynamicPartDownload;
   late bool _adBlockAutoUpdate;
-  late ProxyConfigResult _proxyConfig;
   late bool _browserAdBlock;
   late String _userAgent;
   late bool _ignoreSsl;
@@ -60,28 +58,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    _defaultFolder = NdmStorage.defaultFolder;
-    _useCategoryByDefault = NdmStorage.useCategoryByDefault;
-    _autoStartOnBoot = NdmStorage.autoStartOnBoot;
-    _autoShowProgressSheet = NdmStorage.autoShowProgressSheet;
-    _showFinishWindow = NdmStorage.showFinishWindow;
-    _speedLimitKb = NdmStorage.globalSpeedLimitKb.toDouble();
-    _defaultThreads = NdmStorage.defaultThreads.toDouble();
-    _maxConcurrent = NdmStorage.maxConcurrentDownloads.toDouble();
-    _maxRetries = NdmStorage.maxDownloadRetries.toDouble();
-    _dynamicPartDownload = NdmStorage.dynamicPartSplitting;
-    _adBlockAutoUpdate = NdmStorage.adBlockAutoUpdate;
-    _proxyConfig = NdmStorage.loadProxyConfig();
-    _browserAdBlock = NdmStorage.browserAdBlock;
-    _userAgent = NdmStorage.userAgentPreset;
-    _ignoreSsl = NdmStorage.ignoreSslCertificates;
-    _useServerLastModified = NdmStorage.useServerLastModified;
-    _trackDeletedFiles = NdmStorage.trackDeletedFiles;
-    _appendPartExtension = NdmStorage.appendPartExtension;
-    _deletePartialOnCancel = NdmStorage.deletePartialOnCancel;
-    _sparseFileAllocation = NdmStorage.sparseFileAllocation;
-    _browserIconInLauncher = NdmStorage.browserIconInLauncher;
-    _batteryOptimizationIgnored = NdmStorage.getBoolSetting('ndm_battery_opt', false);
+    _defaultFolder = NdmPrefs.defaultFolder;
+    _useCategoryByDefault = NdmPrefs.useCategoryByDefault;
+    _autoStartOnBoot = NdmPrefs.autoStartOnBoot;
+    _autoShowProgressSheet = NdmPrefs.autoShowProgressSheet;
+    _showFinishWindow = NdmPrefs.showFinishWindow;
+    _speedLimitKb = NdmPrefs.globalSpeedLimitKb.toDouble();
+    _defaultThreads = NdmPrefs.defaultThreads.toDouble();
+    _maxConcurrent = NdmPrefs.maxConcurrentDownloads.toDouble();
+    _maxRetries = NdmPrefs.maxDownloadRetries.toDouble();
+    _dynamicPartDownload = NdmPrefs.dynamicPartSplitting;
+    _adBlockAutoUpdate = NdmPrefs.adBlockAutoUpdate;
+    _browserAdBlock = NdmPrefs.browserAdBlock;
+    _userAgent = NdmPrefs.userAgentPreset;
+    _ignoreSsl = NdmPrefs.ignoreSslCertificates;
+    _useServerLastModified = NdmPrefs.useServerLastModified;
+    _trackDeletedFiles = NdmPrefs.trackDeletedFiles;
+    _appendPartExtension = NdmPrefs.appendPartExtension;
+    _deletePartialOnCancel = NdmPrefs.deletePartialOnCancel;
+    _sparseFileAllocation = NdmPrefs.sparseFileAllocation;
+    _browserIconInLauncher = NdmPrefs.browserIconInLauncher;
+    _batteryOptimizationIgnored = NdmPrefs.getBoolSetting('ndm_battery_opt', false);
     NdmAndroidBridge.isBatteryOptimizationIgnored().then((val) {
       if (mounted) setState(() => _batteryOptimizationIgnored = val);
     });
@@ -182,7 +179,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   );
                   if (picked != null && mounted) {
                     setState(() => _defaultFolder = picked);
-                    NdmStorage.setDefaultFolder(picked);
+                    NdmPrefs.setDefaultFolder(picked);
                   }
                 },
               ),
@@ -202,7 +199,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _useCategoryByDefault,
                 onChanged: (v) {
                   setState(() => _useCategoryByDefault = v);
-                  NdmStorage.setBoolSetting('ndm_use_cat', v);
+                  NdmPrefs.setBoolSetting('ndm_use_cat', v);
                 },
               ),
               SwitchListTile(
@@ -211,7 +208,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _autoStartOnBoot,
                 onChanged: (v) {
                   setState(() => _autoStartOnBoot = v);
-                  NdmStorage.setBoolSetting('ndm_autostart', v);
+                  NdmPrefs.setBoolSetting('ndm_autostart', v);
                 },
               ),
               SwitchListTile(
@@ -220,7 +217,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _autoShowProgressSheet,
                 onChanged: (v) {
                   setState(() => _autoShowProgressSheet = v);
-                  NdmStorage.setBoolSetting('ndm_auto_prog', v);
+                  NdmPrefs.setBoolSetting('ndm_auto_prog', v);
                 },
               ),
               SwitchListTile(
@@ -229,7 +226,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _showFinishWindow,
                 onChanged: (v) {
                   setState(() => _showFinishWindow = v);
-                  NdmStorage.setBoolSetting('ndm_show_finish', v);
+                  NdmPrefs.setBoolSetting('ndm_show_finish', v);
                 },
               ),
               const Divider(height: 1),
@@ -237,22 +234,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _sliderRow(p, 'Speed Limit (KB/s)', _speedLimitKb, 0, 10240, 20,
                   _speedLimitKb == 0 ? 'Unlimited' : '${_speedLimitKb.round()} KB/s', (v) {
                 setState(() => _speedLimitKb = v);
-                NdmStorage.setDoubleSetting('ndm_speed_limit', v);
+                NdmPrefs.setDoubleSetting('ndm_speed_limit', v);
               }),
               _sliderRow(p, 'Thread Count', _defaultThreads, 1, 32, 31,
                   '${_defaultThreads.round()}x', (v) {
                 setState(() => _defaultThreads = v);
-                NdmStorage.setDefaultThreads(v.round());
+                NdmPrefs.setDefaultThreads(v.round());
               }),
               _sliderRow(p, 'Max Concurrent Downloads', _maxConcurrent, 0, 8, 8,
                   _maxConcurrent == 0 ? 'Unlimited' : '${_maxConcurrent.round()}', (v) {
                 setState(() => _maxConcurrent = v);
-                NdmStorage.setDoubleSetting('ndm_max_conc', v);
+                NdmPrefs.setDoubleSetting('ndm_max_conc', v);
               }),
               _sliderRow(p, 'Max Download Retries', _maxRetries, 0, 15, 15,
                   '${_maxRetries.round()}', (v) {
                 setState(() => _maxRetries = v);
-                NdmStorage.setDoubleSetting('ndm_max_retries', v);
+                NdmPrefs.setDoubleSetting('ndm_max_retries', v);
               }),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
@@ -260,7 +257,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _dynamicPartDownload,
                 onChanged: (v) {
                   setState(() => _dynamicPartDownload = v);
-                  NdmStorage.setBoolSetting('ndm_dyn_parts', v);
+                  NdmPrefs.setBoolSetting('ndm_dyn_parts', v);
                 },
               ),
             ],
@@ -287,7 +284,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _adBlockAutoUpdate,
                 onChanged: (v) {
                   setState(() => _adBlockAutoUpdate = v);
-                  NdmStorage.setBoolSetting('ndm_adblock_auto', v);
+                  NdmPrefs.setBoolSetting('ndm_adblock_auto', v);
                 },
               ),
               SwitchListTile(
@@ -296,25 +293,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _browserAdBlock,
                 onChanged: (v) {
                   setState(() => _browserAdBlock = v);
-                  NdmStorage.setBrowserAdBlock(v);
-                },
-              ),
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.router_outlined, color: p.accentBright),
-                title: const Text('Proxy'),
-                subtitle: Text(
-                  _proxyConfig.mode == 'Manual'
-                      ? '${_proxyConfig.type} • ${_proxyConfig.host}:${_proxyConfig.port}'
-                      : 'Direct connection',
-                ),
-                trailing: Text(_proxyConfig.mode, style: TextStyle(color: p.accentBright)),
-                onTap: () async {
-                  final res = await showProxyConfigDialog(context, current: _proxyConfig);
-                  if (res != null && mounted) {
-                    setState(() => _proxyConfig = res);
-                    NdmStorage.saveProxyConfig(res);
-                  }
+                  NdmPrefs.setBrowserAdBlock(v);
                 },
               ),
               ListTile(
@@ -326,7 +305,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       ? 'iPhone'
                       : (_userAgent == 'iPhone' ? 'Desktop' : 'Android');
                   setState(() => _userAgent = next);
-                  NdmStorage.setUserAgentPreset(next);
+                  NdmPrefs.setUserAgentPreset(next);
                 },
               ),
               SwitchListTile(
@@ -335,7 +314,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _ignoreSsl,
                 onChanged: (v) {
                   setState(() => _ignoreSsl = v);
-                  NdmStorage.setBoolSetting('ndm_ignore_ssl', v);
+                  NdmPrefs.setBoolSetting('ndm_ignore_ssl', v);
                 },
               ),
               SwitchListTile(
@@ -344,7 +323,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _useServerLastModified,
                 onChanged: (v) {
                   setState(() => _useServerLastModified = v);
-                  NdmStorage.setBoolSetting('ndm_last_mod', v);
+                  NdmPrefs.setBoolSetting('ndm_last_mod', v);
                 },
               ),
             ],
@@ -364,7 +343,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _trackDeletedFiles,
                 onChanged: (v) {
                   setState(() => _trackDeletedFiles = v);
-                  NdmStorage.setBoolSetting('ndm_track_del', v);
+                  NdmPrefs.setBoolSetting('ndm_track_del', v);
                 },
               ),
               SwitchListTile(
@@ -373,7 +352,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _appendPartExtension,
                 onChanged: (v) {
                   setState(() => _appendPartExtension = v);
-                  NdmStorage.setBoolSetting('ndm_part_ext', v);
+                  NdmPrefs.setBoolSetting('ndm_part_ext', v);
                 },
               ),
               SwitchListTile(
@@ -382,7 +361,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _deletePartialOnCancel,
                 onChanged: (v) {
                   setState(() => _deletePartialOnCancel = v);
-                  NdmStorage.setBoolSetting('ndm_del_part', v);
+                  NdmPrefs.setBoolSetting('ndm_del_part', v);
                 },
               ),
               SwitchListTile(
@@ -391,7 +370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _sparseFileAllocation,
                 onChanged: (v) {
                   setState(() => _sparseFileAllocation = v);
-                  NdmStorage.setBoolSetting('ndm_sparse', v);
+                  NdmPrefs.setBoolSetting('ndm_sparse', v);
                 },
               ),
               SwitchListTile(
@@ -400,7 +379,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _browserIconInLauncher,
                 onChanged: (v) async {
                   setState(() => _browserIconInLauncher = v);
-                  await NdmStorage.setBoolSetting('ndm_browser_icon', v);
+                  await NdmPrefs.setBoolSetting('ndm_browser_icon', v);
                   await NdmAndroidBridge.setBrowserLauncherIconEnabled(v);
                 },
               ),
@@ -414,7 +393,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 value: _batteryOptimizationIgnored,
                 onChanged: (v) async {
                   setState(() => _batteryOptimizationIgnored = v);
-                  await NdmStorage.setBoolSetting('ndm_battery_opt', v);
+                  await NdmPrefs.setBoolSetting('ndm_battery_opt', v);
                   if (v) {
                     await NdmAndroidBridge.requestIgnoreBatteryOptimization();
                   }
