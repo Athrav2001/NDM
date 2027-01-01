@@ -241,7 +241,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         1 => PartDownloadStatus.downloading,
         2 => PartDownloadStatus.completed,
         3 => PartDownloadStatus.paused,
-        4 => PartDownloadStatus.error,
+        4 => PartDownloadStatus.failed,
         _ => PartDownloadStatus.idle,
       };
 
