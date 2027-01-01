@@ -75,8 +75,13 @@ DownloadMonitor::DownloadMonitor(DownloadManager& manager,
     refresh();
     sampler_ = std::thread([this] {
         std::unique_lock<std::mutex> lock(mutex_);
-        while (!stopping_) {
-            if (cv_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_; })) break;
+        for (;;) {
+            cv_.wait(lock, [this] { return stopping_ || sampling_active_; });
+            if (stopping_) break;
+            if (cv_.wait_for(lock, std::chrono::seconds(1), [this] { return stopping_ || !sampling_active_; })) {
+                if (stopping_) break;
+                continue;
+            }
             lock.unlock();
             sample_speed();
             lock.lock();
@@ -126,7 +131,13 @@ void DownloadMonitor::refresh() {
         if (average && !history.empty()) speed = std::accumulate(history.begin(), history.end(), int64_t{0}) / static_cast<int64_t>(history.size());
         active.push_back(factory_->create_processing({job, speed, is_waiting_ ? is_waiting_(item->id) : false}));
     }
-    { std::lock_guard<std::mutex> lock(mutex_); active_ = std::move(active); completed_ = std::move(completed); }
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        sampling_active_ = std::any_of(active.begin(), active.end(), [](const auto& item) { return item.status.active(); });
+        active_ = std::move(active);
+        completed_ = std::move(completed);
+    }
+    cv_.notify_all();
 }
 void DownloadMonitor::sample_speed() {
     const auto items = manager_.download_list();
@@ -146,6 +157,7 @@ void DownloadMonitor::sample_speed() {
         }
     }
     refresh();
+    cv_.notify_all();
 }
 void DownloadMonitor::on_event(const DownloadManagerEvent& event) {
     if (event.type == DownloadManagerEventType::JobCompleted || event.type == DownloadManagerEventType::JobRemoved) {

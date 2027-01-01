@@ -15,6 +15,8 @@ class NativeEngineBridge {
     external fun dispatchCompletionEvent(eventKind: Int, objectId: Long)
     external fun managerInit(storageDir: String): Int
     external fun managerRecover(): Int
+    external fun managerHasRecoverableRecords(storageDir: String): Boolean
+    external fun managerShutdown()
     external fun registerDownloadEventReceiver(receiver: DownloadForegroundService): Boolean
     external fun unregisterDownloadEventReceiver()
     external fun managerItemsJson(): String

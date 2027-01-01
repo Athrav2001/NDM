@@ -120,6 +120,7 @@ class NdmAndroidBridge {
 
   static Future<void> updateForegroundNotification({
     required int activeCount,
+    int pendingCount = 0,
     required String title,
     required String text,
     required int progressPercent,
@@ -127,6 +128,7 @@ class NdmAndroidBridge {
     try {
       await _ch.invokeMethod<void>('updateNotification', {
         'activeCount': activeCount,
+        'pendingCount': pendingCount,
         'title': title,
         'text': text,
         'progress': progressPercent,

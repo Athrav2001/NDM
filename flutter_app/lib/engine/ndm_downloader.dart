@@ -639,6 +639,13 @@ class NdmDownloadManager {
       item.etaLabel = '—';
       _pendingQueue.add(item);
       onUpdate();
+      unawaited(NdmAndroidBridge.updateForegroundNotification(
+        activeCount: _tasks.length,
+        pendingCount: _pendingQueue.length,
+        title: item.name,
+        text: 'Queued',
+        progressPercent: 0,
+      ));
       return;
     }
     await _runDownload(item);
@@ -726,9 +733,13 @@ class NdmDownloadManager {
       } else {
         _pumpPending();
       }
-      if (!NdmFfi.shouldKeepAliveService(activeDownloads: _tasks.length)) {
-        NdmAndroidBridge.stopForegroundNotification();
-      }
+      unawaited(NdmAndroidBridge.updateForegroundNotification(
+        activeCount: _tasks.length,
+        pendingCount: _pendingQueue.length,
+        title: item.name,
+        text: item.status == DownloadStatus.completed ? 'Completed' : item.status == DownloadStatus.paused ? 'Paused' : 'Finished',
+        progressPercent: (item.progress * 100).round().clamp(0, 100),
+      ));
       if (resumeRequested) {
         item.status = DownloadStatus.paused;
         item.speedBps = 0;
@@ -1894,6 +1905,7 @@ class NdmDownloadManager {
     onUpdate();
     NdmAndroidBridge.updateForegroundNotification(
       activeCount: _tasks.length,
+      pendingCount: _pendingQueue.length,
       title: item.name,
       text: '$progressPercent% · ${item.speedLabel}',
       progressPercent: progressPercent,
@@ -1934,6 +1946,13 @@ class NdmDownloadManager {
           item.speedLabel = 'Paused';
           item.etaLabel = '—';
           onUpdate();
+          unawaited(NdmAndroidBridge.updateForegroundNotification(
+            activeCount: _tasks.length,
+            pendingCount: _pendingQueue.length,
+            title: item.name,
+            text: 'Paused',
+            progressPercent: (item.progress * 100).round().clamp(0, 100),
+          ));
         }
         if (item != null) _pumpNativeQueue(item);
         return;
@@ -1974,6 +1993,13 @@ class NdmDownloadManager {
           item.etaLabel = '—';
           onUpdate();
         }
+        unawaited(NdmAndroidBridge.updateForegroundNotification(
+          activeCount: _tasks.length,
+          pendingCount: _pendingQueue.length,
+          title: _itemsById[id]?.name ?? 'NDM downloads',
+          text: 'Queue updated',
+          progressPercent: 0,
+        ));
       }
       return;
     }

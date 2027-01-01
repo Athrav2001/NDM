@@ -320,10 +320,26 @@ struct Runtime {
         ndm_http_set_progress_callback(&Runtime::http_progress, this);
     }
     ~Runtime() {
-        stopping.store(true);
-        ndm_http_set_progress_callback(nullptr, nullptr);
-        for (auto& thread : workers) if (thread.joinable()) thread.join();
+        shutdown();
         if (manager && listener) manager->unsubscribe(listener);
+    }
+    void shutdown() {
+        bool expected = false;
+        if (!stopping.compare_exchange_strong(expected, true)) return;
+        ndm_http_set_progress_callback(nullptr, nullptr);
+        std::vector<int64_t> ids;
+        {
+            std::lock_guard<std::mutex> lock(workers_mutex);
+            ids.assign(running.begin(), running.end());
+        }
+        for (const auto id : ids) {
+            ndm_http_cancel(id);
+            if (manager) (void)manager->pause(id);
+        }
+        for (auto& thread : workers) if (thread.joinable()) thread.join();
+        std::lock_guard<std::mutex> lock(workers_mutex);
+        running.clear();
+        workers.clear();
     }
     std::filesystem::path items_dir() const { return storage / "items"; }
     std::filesystem::path record_path(int64_t id) const { return items_dir() / (std::to_string(id) + ".json"); }
@@ -439,9 +455,11 @@ struct Runtime {
         running.erase(id);
     }
     bool start(int64_t id) {
+        if (stopping.load()) return false;
         const auto job = manager->job(id);
         if (!job || job->item()->status == DownloadStatus::Completed) return false;
         std::lock_guard<std::mutex> lock(workers_mutex);
+        if (stopping.load()) return false;
         if (running.contains(id)) return false;
         running.insert(id);
         workers.emplace_back([this, id] { run(id); });
@@ -499,6 +517,37 @@ NDM_API int32_t ndm_manager_recover(void) {
     auto instance = ndm::runtime();
     if (!instance) return -1;
     try { return instance->recover() ? 0 : -2; } catch (...) { return -3; }
+}
+NDM_API int32_t ndm_manager_has_recoverable_records(const char* storage_dir) {
+    if (!storage_dir || !*storage_dir) return -1;
+    std::error_code ec;
+    const auto items_dir = std::filesystem::path(storage_dir) / "items";
+    if (!std::filesystem::is_directory(items_dir, ec) || ec) return 0;
+    for (std::filesystem::directory_iterator it(items_dir, ec), end; !ec && it != end; it.increment(ec)) {
+        if (!it->is_regular_file() || it->path().extension() != ".json") continue;
+        std::ifstream file(it->path(), std::ios::binary);
+        std::ostringstream text;
+        text << file.rdbuf();
+        try {
+            const auto item = ndm::decode_item(text.str());
+            if (item->id >= 0 && !item->url.empty() && item->status != ndm::DownloadStatus::Completed &&
+                item->status != ndm::DownloadStatus::Error) return 1;
+        } catch (...) {}
+    }
+    return 0;
+}
+NDM_API void ndm_manager_shutdown(void) {
+    std::shared_ptr<ndm::Runtime> instance;
+    {
+        std::lock_guard<std::mutex> lock(ndm::runtime_mutex);
+        instance = std::move(ndm::runtime_instance);
+    }
+    {
+        std::lock_guard<std::mutex> lock(ndm::callback_mutex);
+        ndm::manager_callback = nullptr;
+        ndm::manager_callback_user = nullptr;
+    }
+    if (instance) instance->shutdown();
 }
 NDM_API int64_t ndm_manager_add_http(const char* url, const char* page, const char* folder, const char* name,
     const char* headers_lines, const char* username, const char* password, const char* user_agent) {

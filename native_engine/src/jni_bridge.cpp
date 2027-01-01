@@ -92,6 +92,15 @@ Java_com_neo_ndm_NativeEngineBridge_managerRecover(JNIEnv*, jobject) {
     return ndm_manager_recover();
 }
 extern "C" JNIEXPORT jboolean JNICALL
+Java_com_neo_ndm_NativeEngineBridge_managerHasRecoverableRecords(JNIEnv* env, jobject, jstring storage_dir) {
+    const auto path = from_java(env, storage_dir);
+    return ndm_manager_has_recoverable_records(path.c_str()) == 1 ? JNI_TRUE : JNI_FALSE;
+}
+extern "C" JNIEXPORT void JNICALL
+Java_com_neo_ndm_NativeEngineBridge_managerShutdown(JNIEnv*, jobject) {
+    ndm_manager_shutdown();
+}
+extern "C" JNIEXPORT jboolean JNICALL
 Java_com_neo_ndm_NativeEngineBridge_registerDownloadEventReceiver(JNIEnv* env, jobject, jobject receiver) {
     if (!receiver) return JNI_FALSE;
     JavaVM* vm = nullptr;

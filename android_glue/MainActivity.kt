@@ -235,10 +235,11 @@ class MainActivity : FlutterActivity() {
 
                 "updateNotification" -> {
                     val activeCount = call.argument<Int>("activeCount") ?: 0
+                    val pendingCount = call.argument<Int>("pendingCount") ?: 0
                     val title = call.argument<String>("title") ?: "NDM Download"
                     val text = call.argument<String>("text") ?: ""
                     val progress = (call.argument<Int>("progress") ?: 0).coerceIn(0, 100)
-                    DownloadForegroundService.update(this, activeCount, title, text, progress)
+                    DownloadForegroundService.update(this, activeCount, pendingCount, title, text, progress)
                     result.success(null)
                 }
 
@@ -481,6 +482,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
+        if (isFinishing) DownloadForegroundService.stop(this)
         if (notifReceiverRegistered) {
             try {
                 unregisterReceiver(notifActionReceiver)

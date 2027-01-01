@@ -462,6 +462,8 @@ typedef void (*ndm_manager_event_callback)(int32_t event_kind, int64_t id,
     void* user_data);
 NDM_API int32_t ndm_manager_init(const char* storage_dir);
 NDM_API int32_t ndm_manager_recover(void);
+NDM_API int32_t ndm_manager_has_recoverable_records(const char* storage_dir);
+NDM_API void ndm_manager_shutdown(void);
 NDM_API int64_t ndm_manager_add_http(const char* url, const char* page,
     const char* folder, const char* name, const char* headers_lines,
     const char* username, const char* password, const char* user_agent);

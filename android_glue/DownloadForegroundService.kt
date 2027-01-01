@@ -28,14 +28,16 @@ class DownloadForegroundService : Service() {
         const val ACTION_STOP_ALL_BROADCAST = "com.neo.ndm.ACTION_STOP_ALL_BROADCAST"
 
         const val EXTRA_ACTIVE_COUNT = "activeCount"
+        const val EXTRA_PENDING_COUNT = "pendingCount"
         const val EXTRA_TITLE = "title"
         const val EXTRA_TEXT = "text"
         const val EXTRA_PROGRESS = "progress"
 
-        fun update(context: Context, activeCount: Int, title: String, text: String, progress: Int) {
+        fun update(context: Context, activeCount: Int, pendingCount: Int, title: String, text: String, progress: Int) {
             val intent = Intent(context, DownloadForegroundService::class.java).apply {
                 action = ACTION_UPDATE
                 putExtra(EXTRA_ACTIVE_COUNT, activeCount)
+                putExtra(EXTRA_PENDING_COUNT, pendingCount)
                 putExtra(EXTRA_TITLE, title)
                 putExtra(EXTRA_TEXT, text)
                 putExtra(EXTRA_PROGRESS, progress)
@@ -55,7 +57,8 @@ class DownloadForegroundService : Service() {
                 action = ACTION_STOP
             }
             try {
-                context.stopService(intent)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
+                else context.startService(intent)
             } catch (_: Exception) {
             }
         }
@@ -64,6 +67,8 @@ class DownloadForegroundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val downloadNotificationIds = mutableMapOf<Long, Int>()
     private var nativeListenerRegistered = false
+    @Volatile private var uiActiveCount = 0
+    @Volatile private var uiPendingCount = 0
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -72,13 +77,13 @@ class DownloadForegroundService : Service() {
         ensureChannel()
     }
 
-    private fun initializeNativeRuntime(): Boolean {
+    private fun initializeNativeRuntime(recoverExisting: Boolean = false): Boolean {
         val storage = File(filesDir, "app_flutter/native_download_manager").absolutePath
         if (nativeEngine.managerInit(storage) != 0) return false
         if (!nativeListenerRegistered) {
             nativeListenerRegistered = nativeEngine.registerDownloadEventReceiver(this)
         }
-        return nativeEngine.managerRecover() == 0
+        return !recoverExisting || nativeEngine.managerRecover() == 0
     }
 
     @Suppress("unused")
@@ -123,12 +128,16 @@ class DownloadForegroundService : Service() {
     }
 
     private fun refreshAggregateNotification() {
-        val active = nativeActiveCount()
-        if (active == 0) {
+        val active = uiActiveCount + nativeActiveCount()
+        val pending = uiPendingCount + nativePendingCount()
+        val totalWork = active + pending
+        if (totalWork == 0) {
             stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
             return
         }
-        val notification = buildNotification(active, "NDM downloads", "$active active download(s)", 0)
+        val label = if (active > 0) "$active active · $pending pending" else "$pending pending download(s)"
+        val notification = buildNotification(totalWork, "NDM downloads", label, 0)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } else startForeground(NOTIF_ID, notification)
@@ -136,8 +145,30 @@ class DownloadForegroundService : Service() {
 
     private fun nativeActiveCount(): Int = runCatching {
             val items = JSONArray(nativeEngine.managerItemsJson())
-            (0 until items.length()).count { items.getJSONObject(it).optInt("status", 0) == 3 }
+            (0 until items.length()).count {
+                val item = items.getJSONObject(it)
+                item.optInt("status", 0) == 3 && item.optInt("job_phase", 5) in 0..3
+            }
         }.getOrDefault(0)
+
+    private fun nativePendingCount(): Int = runCatching {
+        val items = JSONArray(nativeEngine.managerItemsJson())
+        (0 until items.length()).count { items.getJSONObject(it).optInt("status", 0) == 1 }
+    }.getOrDefault(0)
+
+    private fun totalWorkCount(): Int = uiActiveCount + uiPendingCount + nativeActiveCount() + nativePendingCount()
+
+    private fun stopIfIdle(startId: Int = 0, shutDownRuntime: Boolean = false): Boolean {
+        if (totalWorkCount() != 0) return false
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        if (shutDownRuntime) {
+            if (nativeListenerRegistered) nativeEngine.unregisterDownloadEventReceiver()
+            nativeListenerRegistered = false
+            nativeEngine.managerShutdown()
+        }
+        if (startId > 0) stopSelf(startId) else stopSelf()
+        return true
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -146,20 +177,20 @@ class DownloadForegroundService : Service() {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     startForeground(NOTIF_ID, pending, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
                 } else startForeground(NOTIF_ID, pending)
-                if (initializeNativeRuntime()) refreshAggregateNotification()
+                if (initializeNativeRuntime(recoverExisting = true)) refreshAggregateNotification()
                 return START_STICKY
             }
             ACTION_STOP -> {
-                stopForeground(STOP_FOREGROUND_REMOVE)
-                stopSelf()
+                if (!stopIfIdle(startId, shutDownRuntime = true)) refreshAggregateNotification()
                 return START_NOT_STICKY
             }
             ACTION_UPDATE -> {
                 initializeNativeRuntime()
-                val count = maxOf(intent.getIntExtra(EXTRA_ACTIVE_COUNT, 0), nativeActiveCount())
-                if (!nativeEngine.shouldKeepAliveService(count, 0, 0)) {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf(startId)
+                uiActiveCount = intent.getIntExtra(EXTRA_ACTIVE_COUNT, 0).coerceAtLeast(0)
+                uiPendingCount = intent.getIntExtra(EXTRA_PENDING_COUNT, 0).coerceAtLeast(0)
+                val count = totalWorkCount()
+                if (count == 0) {
+                    stopIfIdle(startId)
                     return START_NOT_STICKY
                 }
                 val title = intent.getStringExtra(EXTRA_TITLE) ?: "NDM Download"
@@ -180,6 +211,11 @@ class DownloadForegroundService : Service() {
         if (nativeListenerRegistered) nativeEngine.unregisterDownloadEventReceiver()
         nativeListenerRegistered = false
         super.onDestroy()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopIfIdle(shutDownRuntime = true)
+        super.onTaskRemoved(rootIntent)
     }
 
     private fun ensureChannel() {

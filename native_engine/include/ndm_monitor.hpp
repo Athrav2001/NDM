@@ -96,6 +96,7 @@ private:
     std::map<int64_t, std::vector<int64_t>> speed_history_;
     std::map<int64_t, bool> terminal_;
     bool average_ = false;
+    bool sampling_active_ = false;
     bool stopping_ = false;
     uint64_t listener_token_ = 0;
     std::thread sampler_;
