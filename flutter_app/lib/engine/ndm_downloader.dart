@@ -814,74 +814,118 @@ class NdmDownloadManager {
         item.speedBps = 0;
         item.etaLabel = '—';
         onUpdate();
-        final savedPath = await NdmAndroidBridge.downloadWithYtDlp(
-          url: pageUrl,
-          outputPath: path,
-          userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
-          headersRaw: headersRaw,
-          formatId: id.isEmpty ? null : id,
-          infoJsonPath: item.ytDlpInfoJsonPath,
-          preferCookies: item.ytDlpUsedCookies,
-          processId: currentProcessId,
-          onProgress: (percent, line) {
-            if (task.cancelled) return;
-            final transferPercent = _parseYtDlpProgressPercent(line, percent);
-            item.status = isAudioStage
-                ? DownloadStatus.audio
-                : DownloadStatus.downloading;
-            // Audio and video are downloaded sequentially. Show each stream's own
-            // yt-dlp percentage instead of making video begin at an artificial 50%.
-            item.progress = (transferPercent / 100)
-                .clamp(0.0, 1.0)
-                .toDouble();
-            final reportedTotal = _parseYtDlpTotalBytes(line);
-            if (reportedTotal > 0) {
-              if (isAudioStage) {
-                audioTotalBytes = reportedTotal;
-              } else {
-                videoTotalBytes = reportedTotal;
-              }
-            }
-            if (isAudioStage && audioTotalBytes > 0) {
-              audioDownloadedBytes = (audioTotalBytes * transferPercent / 100).round();
-            } else if (!isAudioStage && videoTotalBytes > 0) {
-              videoDownloadedBytes = (videoTotalBytes * transferPercent / 100).round();
-            }
-            final isPaired = item.ytDlpAudioFormatId.trim().isNotEmpty;
-            final actualTotal = isPaired && audioTotalBytes > 0 && videoTotalBytes > 0
-                ? audioTotalBytes + videoTotalBytes
-                : (!isPaired
-                    ? (isAudioStage ? audioTotalBytes : videoTotalBytes)
-                    : 0);
-            if (actualTotal > 0) {
-              item.sizeBytes = actualTotal;
-              item.totalLabel = formatBytes(actualTotal);
-            }
-            final actualDownloaded = isAudioStage
-                ? audioDownloadedBytes
-                : audioDownloadedBytes + videoDownloadedBytes;
-            if (item.sizeBytes > 0) {
-              item.downloadedLabel = formatBytes(
-                (actualDownloaded > 0
-                        ? actualDownloaded
-                        : (item.sizeBytes * item.progress).round())
-                    .clamp(0, item.sizeBytes)
-                    .toInt(),
-              );
-              item.totalLabel = formatBytes(item.sizeBytes);
-            }
-            item.speedBps = _parseYtDlpSpeedBps(line);
-            item.speedLabel = item.speedBps > 0
-                ? '${formatBytes(item.speedBps)}/s'
-                : 'yt-dlp ${transferPercent.toStringAsFixed(0)}%';
-            if (item.sizeBytes > 0 && item.speedBps > 0) {
-              final remaining = (item.sizeBytes * (1 - item.progress)).round();
-              final seconds = remaining ~/ item.speedBps;
+        var stageTotalBytes = 0;
+        final outputFile = File(path);
+        var sampledBytes = await outputFile.exists() ? await outputFile.length() : 0;
+        var sampledAt = DateTime.now();
+        var sampleBusy = false;
+        final progressTimer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
+          if (sampleBusy || task.cancelled) return;
+          sampleBusy = true;
+          try {
+            final bytes = await outputFile.exists() ? await outputFile.length() : 0;
+            final now = DateTime.now();
+            final elapsedMs = now.difference(sampledAt).inMilliseconds;
+            final deltaBytes = bytes - sampledBytes;
+            sampledBytes = bytes;
+            sampledAt = now;
+            if (deltaBytes <= 0 || elapsedMs <= 0) return;
+            final bps = (deltaBytes * 1000 / elapsedMs).round();
+            if (bps <= 0) return;
+            if (stageTotalBytes > 0) {
+              final measuredProgress = (bytes / stageTotalBytes).clamp(0.0, 1.0).toDouble();
+              if (measuredProgress > item.progress) item.progress = measuredProgress;
+              final seconds = ((stageTotalBytes - bytes).clamp(0, stageTotalBytes) / bps).ceil();
               item.etaLabel = formatEtaSeconds(seconds);
             }
+            final completedBeforeStage = isAudioStage ? 0 : audioDownloadedBytes;
+            item.downloadedLabel = formatBytes(completedBeforeStage + bytes);
+            item.speedBps = bps;
+            item.speedLabel = '${formatBytes(bps)}/s';
             onUpdate();
-          },
-        );
+          } catch (_) {
+            // yt-dlp may create or replace its output file while starting a stage.
+          } finally {
+            sampleBusy = false;
+          }
+        });
+        String? savedPath;
+        try {
+          savedPath = await NdmAndroidBridge.downloadWithYtDlp(
+            url: pageUrl,
+            outputPath: path,
+            userAgent: item.userAgent.isNotEmpty ? item.userAgent : null,
+            headersRaw: headersRaw,
+            formatId: id.isEmpty ? null : id,
+            infoJsonPath: item.ytDlpInfoJsonPath,
+            preferCookies: item.ytDlpUsedCookies,
+            processId: currentProcessId,
+            onProgress: (percent, line) {
+              if (task.cancelled) return;
+              final transferPercent = _parseYtDlpProgressPercent(line, percent);
+              item.status = isAudioStage
+                  ? DownloadStatus.audio
+                  : DownloadStatus.downloading;
+              // Audio and video are sequential, so report the active stream's own progress.
+              final reportedProgress = (transferPercent / 100)
+                  .clamp(0.0, 1.0)
+                  .toDouble();
+              if (reportedProgress > item.progress) item.progress = reportedProgress;
+              final reportedTotal = _parseYtDlpTotalBytes(line);
+              if (reportedTotal > 0) {
+                stageTotalBytes = reportedTotal;
+                if (isAudioStage) {
+                  audioTotalBytes = reportedTotal;
+                } else {
+                  videoTotalBytes = reportedTotal;
+                }
+              }
+              if (isAudioStage && audioTotalBytes > 0) {
+                audioDownloadedBytes = (audioTotalBytes * transferPercent / 100).round();
+              } else if (!isAudioStage && videoTotalBytes > 0) {
+                videoDownloadedBytes = (videoTotalBytes * transferPercent / 100).round();
+              }
+              final isPaired = item.ytDlpAudioFormatId.trim().isNotEmpty;
+              final actualTotal = isPaired && audioTotalBytes > 0 && videoTotalBytes > 0
+                  ? audioTotalBytes + videoTotalBytes
+                  : (!isPaired
+                      ? (isAudioStage ? audioTotalBytes : videoTotalBytes)
+                      : 0);
+              if (actualTotal > 0) {
+                item.sizeBytes = actualTotal;
+                item.totalLabel = formatBytes(actualTotal);
+              }
+              final actualDownloaded = isAudioStage
+                  ? audioDownloadedBytes
+                  : audioDownloadedBytes + videoDownloadedBytes;
+              if (item.sizeBytes > 0) {
+                item.downloadedLabel = formatBytes(
+                  (actualDownloaded > 0
+                          ? actualDownloaded
+                          : (item.sizeBytes * item.progress).round())
+                      .clamp(0, item.sizeBytes)
+                      .toInt(),
+                );
+                item.totalLabel = formatBytes(item.sizeBytes);
+              }
+              item.speedBps = _parseYtDlpSpeedBps(line);
+              item.speedLabel = item.speedBps > 0
+                  ? '${formatBytes(item.speedBps)}/s'
+                  : 'yt-dlp ${transferPercent.toStringAsFixed(0)}%';
+              final activeTotal = stageTotalBytes > 0
+                  ? stageTotalBytes
+                  : (isAudioStage ? audioTotalBytes : videoTotalBytes);
+              if (activeTotal > 0 && item.speedBps > 0) {
+                final remaining = (activeTotal * (1 - transferPercent / 100)).round();
+                final seconds = remaining ~/ item.speedBps;
+                item.etaLabel = formatEtaSeconds(seconds);
+              }
+              onUpdate();
+            },
+          );
+        } finally {
+          progressTimer.cancel();
+        }
         if (task.cancelled) throw const _DownloadCancelled();
         if (savedPath == null || savedPath.isEmpty) {
           throw Exception('yt-dlp fallback did not return an output file.');
@@ -1542,6 +1586,7 @@ class NdmDownloadManager {
     if (parsed == null) throw Exception('Invalid HLS playlist');
 
     String? hlsAudioPlaylistUrl;
+    var selectedBandwidth = 0;
     if (parsed.isMaster) {
       if (parsed.variants.isEmpty) throw Exception('No HLS variants in master playlist');
       if (parsed.audioTracks.isNotEmpty) {
@@ -1549,6 +1594,7 @@ class NdmDownloadManager {
       }
       // Pick highest bandwidth variant automatically if user passed master URL directly
       parsed.variants.sort((a, b) => b.bandwidth.compareTo(a.bandwidth));
+      selectedBandwidth = parsed.variants.first.bandwidth;
       activeUrl = parsed.variants.first.url;
       playlistText = utf8.decode(await _getResourceBytes(item, task, Uri.parse(activeUrl)));
       parsed = NdmFfi.parseHlsPlaylist(playlistText, activeUrl);
@@ -1597,7 +1643,13 @@ class NdmDownloadManager {
     ];
     final totalSegs = urls.length;
     int doneSegs = 0;
+    int completedSegmentBytes = 0;
     int totalReceived = 0;
+    var expectedTotalBytes = item.sizeBytes;
+    var expectedSizeIsEstimated = true;
+    if (expectedTotalBytes <= 0 && selectedBandwidth > 0 && parsed.durationSec > 0) {
+      expectedTotalBytes = (selectedBandwidth * parsed.durationSec / 8).round();
+    }
     final sw = Stopwatch()..start();
     var lastEtaSampleAt = DateTime.now();
     var lastEtaSampleDone = 0;
@@ -1628,9 +1680,26 @@ class NdmDownloadManager {
         sw.reset();
         sw.start();
         final displayBps = _smoothSpeed(item, bps);
-        item.progress = totalSegs > 0 ? (doneSegs / totalSegs).clamp(0.0, 1.0).toDouble() : 0.0;
+        var progress = totalSegs > 0 ? doneSegs / totalSegs : 0.0;
+        var displayTotalBytes = expectedTotalBytes;
+        if (displayTotalBytes <= 0 && doneSegs > 0 && completedSegmentBytes > 0) {
+          displayTotalBytes = (completedSegmentBytes / doneSegs * totalSegs).round();
+          expectedSizeIsEstimated = true;
+        }
+        if (displayTotalBytes > 0) {
+          progress = actualBytes / displayTotalBytes;
+          item.totalLabel = '${expectedSizeIsEstimated ? '~' : ''}${formatBytes(displayTotalBytes)}';
+          if (displayBps > 0 && actualBytes < displayTotalBytes) {
+            item.etaLabel = formatEtaSeconds(((displayTotalBytes - actualBytes) / displayBps).ceil());
+          } else {
+            item.etaLabel = '—';
+          }
+        } else {
+          item.totalLabel = '$totalSegs segs';
+          item.etaLabel = '—';
+        }
+        item.progress = progress.clamp(0.0, 0.995).toDouble();
         item.downloadedLabel = '$doneSegs/$totalSegs segs (${formatBytes(actualBytes)})';
-        item.totalLabel = '$totalSegs segs';
         item.speedBps = displayBps;
         item.speedLabel = displayBps > 0 ? '${formatBytes(displayBps)}/s' : '0 B/s';
         final etaNow = DateTime.now();
@@ -1644,13 +1713,15 @@ class NdmDownloadManager {
           lastEtaSampleDone = doneSegs;
           lastEtaSampleAt = etaNow;
         }
-        if (segmentRates.isNotEmpty && doneSegs < totalSegs) {
-          final averageSegmentsPerSecond =
-              segmentRates.fold<double>(0, (sum, rate) => sum + rate) / segmentRates.length;
-          final remainingSeconds = ((totalSegs - doneSegs) / averageSegmentsPerSecond).ceil();
-          item.etaLabel = formatEtaSeconds(remainingSeconds);
-        } else {
-          item.etaLabel = '—';
+        if (displayTotalBytes <= 0) {
+          if (segmentRates.isNotEmpty && doneSegs < totalSegs) {
+            final averageSegmentsPerSecond =
+                segmentRates.fold<double>(0, (sum, rate) => sum + rate) / segmentRates.length;
+            final remainingSeconds = ((totalSegs - doneSegs) / averageSegmentsPerSecond).ceil();
+            item.etaLabel = formatEtaSeconds(remainingSeconds);
+          } else {
+            item.etaLabel = '—';
+          }
         }
         onUpdate();
       } catch (_) {
@@ -1669,6 +1740,7 @@ class NdmDownloadManager {
         final segFile = segFiles[idx];
         if (await segFile.exists() && await segFile.length() > 0) {
           doneSegs++;
+          completedSegmentBytes += await segFile.length();
           continue;
         }
         final segUri = Uri.parse(urls[idx]);
@@ -1729,6 +1801,7 @@ class NdmDownloadManager {
             }
           }
           doneSegs++;
+          completedSegmentBytes += await segFile.length();
 
         } finally {
           // The native transport owns its file handle; Dart fallback closes above.

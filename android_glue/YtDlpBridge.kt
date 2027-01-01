@@ -28,13 +28,8 @@ object YtDlpBridge {
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     @Volatile
     private var initialized = false
-    @Volatile
-    private var updateCheckedThisSession = false
     private const val ACTIVE_PROCESS_ID = "ndm_ytdlp_extract"
-    private const val TOTAL_EXTRACT_DEADLINE_MS = 75_000L
-    private const val UPDATE_PREFS = "ndm_ytdlp_runtime"
-    private const val UPDATE_KEY = "last_update_ms"
-    private const val UPDATE_INTERVAL_MS = 24L * 60L * 60L * 1000L
+    private const val TOTAL_EXTRACT_DEADLINE_MS = 25_000L
 
     private data class AudioCandidate(
         val url: String,
@@ -96,7 +91,8 @@ object YtDlpBridge {
                         addOption("--no-write-auto-subs")
                         addOption("--no-write-thumbnail")
                         addOption("--no-write-comments")
-                        addOption("--socket-timeout", "12")
+                        addOption("--socket-timeout", "8")
+                        addOption("--extractor-retries", "1")
                         if (isYt) {
                             addOption("--extractor-args", "youtube:skip=translated_subs")
                         } else if (!userAgent.isNullOrBlank()) {
@@ -182,14 +178,7 @@ object YtDlpBridge {
         runCatching {
             if (dir.exists()) dir.deleteRecursively()
         }
-        runCatching {
-            appContext.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
-                .edit()
-                .remove(UPDATE_KEY)
-                .apply()
-        }
         initialized = false
-        updateCheckedThisSession = false
         YoutubeDL.getInstance().init(appContext)
         initialized = true
     }
@@ -207,29 +196,11 @@ object YtDlpBridge {
         file.absolutePath
     }.getOrNull()
 
-    /** Mirrors OG YtDlpRuntime: keep the bundled yt-dlp current at most once per 24 hours. */
+    /** Use the bundled yt-dlp immediately; checking for an update blocks extraction on network. */
     private fun prepareEngine(context: Context) {
         if (!initialized) {
             YoutubeDL.getInstance().init(context)
             initialized = true
-        }
-        if (updateCheckedThisSession) return
-        synchronized(this) {
-            if (updateCheckedThisSession) return
-            val prefs = context.getSharedPreferences(UPDATE_PREFS, Context.MODE_PRIVATE)
-            val now = System.currentTimeMillis()
-            val lastUpdate = prefs.getLong(UPDATE_KEY, 0L)
-            if (lastUpdate > 0L && now - lastUpdate < UPDATE_INTERVAL_MS) {
-                updateCheckedThisSession = true
-                return
-            }
-            updateCheckedThisSession = true
-            val status = runCatching {
-                YoutubeDL.getInstance().updateYoutubeDL(context, YoutubeDL.UpdateChannel.STABLE)
-            }.getOrNull()
-            if (status != null) {
-                prefs.edit().putLong(UPDATE_KEY, now).apply()
-            }
         }
     }
 
@@ -306,8 +277,6 @@ object YtDlpBridge {
                 if (!isHttpUrl(url)) continue
                 val ext = f.optString("ext", "").lowercase(Locale.US)
                 if (ext == "mhtml" || ext == "json3" || ext == "vtt" || ext == "srt") continue
-                val protocol = f.optString("protocol", "").lowercase(Locale.US)
-                if ("m3u8" in protocol || url.lowercase(Locale.US).contains(".m3u8")) continue
                 val vcodec = f.optString("vcodec", "none").lowercase(Locale.US)
                 val acodec = f.optString("acodec", "none").lowercase(Locale.US)
                 val hasVideo = vcodec.isNotEmpty() && vcodec != "none"
@@ -359,7 +328,10 @@ object YtDlpBridge {
                 val isStream = "m3u8" in protocol || directUrl.lowercase(Locale.US).contains(".m3u8")
                 val height = f.optInt("height", 0)
 
-                val paired = if (hasVideo && !hasAudio && !isStream) {
+                // YouTube HLS video-only renditions also need their separate audio
+                // rendition. Keep HLS audio formats in audioPool and pair them here;
+                // otherwise the selected .ts video is silently saved without sound.
+                val paired = if (hasVideo && !hasAudio) {
                     pickBestAudioForVideo(ext, vcodec, audioPool)
                 } else null
                 if (hasVideo && !hasAudio && !isStream && paired == null) continue
