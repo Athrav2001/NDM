@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 
@@ -147,10 +148,12 @@ class NdmHomeShell extends StatefulWidget {
 class _NdmHomeShellState extends State<NdmHomeShell> {
   // 0: Home, 1: Browser, 2: Menu/Settings
   int _tab = 0;
+  int? _downloadReturnTab;
   int _nextId = 100;
   late final List<DemoDownload> _downloads;
   late final NdmDownloadManager _manager;
   final ValueNotifier<int> _downloadUpdates = ValueNotifier<int>(0);
+  Timer? _downloadSaveTimer;
   List<({String label, String url})> _liveBrowserLinks = [];
   String? _pendingBrowserUrl;
 
@@ -167,7 +170,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           _downloadUpdates.value++;
           setState(() {});
         }
-        NdmStorage.saveDownloads(_downloads);
+        _scheduleDownloadSave();
       },
       onCompleted: (item) {
         if (!mounted || !NdmStorage.showFinishWindow) return;
@@ -185,11 +188,17 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     NdmAndroidBridge.setEventHandler(
       onBrowserLaunch: () {
         if (!mounted) return;
-        setState(() => _tab = 1);
+        setState(() {
+          _tab = 1;
+          _downloadReturnTab = null;
+        });
       },
       onHomeLaunch: () {
         if (!mounted) return;
-        setState(() => _tab = 0);
+        setState(() {
+          _tab = 0;
+          _downloadReturnTab = null;
+        });
       },
       onSharedUrl: (url) {
         if (!mounted) return;
@@ -212,10 +221,19 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
 
   @override
   void dispose() {
+    _downloadSaveTimer?.cancel();
     _manager.pauseAll();
     _downloadUpdates.dispose();
     NdmStorage.saveDownloads(_downloads);
     super.dispose();
+  }
+
+  void _scheduleDownloadSave() {
+    if (_downloadSaveTimer?.isActive ?? false) return;
+    _downloadSaveTimer = Timer(const Duration(seconds: 2), () {
+      _downloadSaveTimer = null;
+      NdmStorage.saveDownloads(_downloads);
+    });
   }
 
   void _pauseAll() {
@@ -350,6 +368,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   }
 
   void _handleAddPayload(AddDownloadPayload payload) {
+    final fromBrowser = _tab == 1;
     final urls = (payload.isBatch && payload.batchUrls != null && payload.batchUrls!.isNotEmpty)
         ? payload.batchUrls!
         : [payload.url];
@@ -365,7 +384,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
       if (existing != null) {
         existing.url = payload.url;
         existing.status = DownloadStatus.paused;
-        setState(() => _tab = 0);
+        setState(() {
+          if (fromBrowser) _downloadReturnTab = 1;
+          _tab = 0;
+        });
         _manager.startDownload(existing);
         NdmStorage.saveDownloads(_downloads);
         return;
@@ -433,12 +455,13 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         _downloads.insert(0, item);
         _manager.startDownload(item);
       }
+      if (fromBrowser) _downloadReturnTab = 1;
       _tab = 0;
     });
     NdmStorage.saveDownloads(_downloads);
 
     final itemToShow = firstAdded;
-    if (!payload.isBatch && itemToShow != null && NdmStorage.autoShowProgressSheet) {
+    if (!fromBrowser && !payload.isBatch && itemToShow != null && NdmStorage.autoShowProgressSheet) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _openDetailModal(itemToShow);
       });
@@ -529,7 +552,15 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   }
 
   void _handleSystemBack(bool didPop) {
-    if (didPop || _tab == 0 || _tab == 1 || !mounted) return;
+    if (didPop || !mounted) return;
+    if (_tab == 0 && _downloadReturnTab == 1) {
+      setState(() {
+        _tab = 1;
+        _downloadReturnTab = null;
+      });
+      return;
+    }
+    if (_tab == 0 || _tab == 1) return;
     setState(() => _tab = 0);
   }
 
@@ -573,15 +604,16 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           downloads: _downloads,
           totalSpeedLabel: _manager.totalSpeedLabel(_downloads),
           onOpenAddMenu: _openAddMenu,
-          onOpenBrowser: () => setState(() => _tab = 1),
+          onOpenBrowser: () => setState(() {
+            _tab = 1;
+            _downloadReturnTab = null;
+          }),
           onStopAll: _pauseAll,
           onDeleteBulkMode: _handleBulkDelete,
           onTogglePause: (item) {
             if (item.status == DownloadStatus.completed) {
               NdmAndroidBridge.openFile(item.fullPath);
-            } else if (item.status == DownloadStatus.paused ||
-                item.status == DownloadStatus.failed ||
-                item.status == DownloadStatus.queued) {
+            } else if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
               _manager.startDownload(item);
             } else {
               _manager.pauseDownload(item.id);
@@ -621,7 +653,10 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         ),
       1 => BrowserScreen(
           onOpenAdBlock: _openAdBlock,
-          onReturnHome: () => setState(() => _tab = 0),
+          onReturnHome: () => setState(() {
+            _tab = 0;
+            _downloadReturnTab = null;
+          }),
           openUrlRequest: _pendingBrowserUrl,
           onOpenUrlHandled: () => setState(() => _pendingBrowserUrl = null),
           onLiveLinksChanged: (links) => _liveBrowserLinks = links,
@@ -642,6 +677,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
               for (final m in list) {
                 _addGrabbedMediaReal(m);
               }
+              _downloadReturnTab = 1;
               _tab = 0;
             });
             NdmStorage.saveDownloads(_downloads);
@@ -660,7 +696,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     };
 
     return PopScope(
-      canPop: _tab == 0,
+      canPop: _tab == 0 && _downloadReturnTab != 1,
       onPopInvokedWithResult: (didPop, result) => _handleSystemBack(didPop),
       child: Scaffold(
         extendBody: true,

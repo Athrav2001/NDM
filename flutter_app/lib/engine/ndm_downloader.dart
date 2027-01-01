@@ -23,6 +23,16 @@ String formatBytes(int bytes) {
   return '${v.toStringAsFixed(i == 0 ? 0 : 1)} ${units[i]}';
 }
 
+String formatEtaSeconds(int seconds) {
+  if (seconds <= 0) return '0s';
+  final hours = seconds ~/ 3600;
+  final minutes = (seconds % 3600) ~/ 60;
+  final remainingSeconds = seconds % 60;
+  if (hours > 0) return '${hours}h ${minutes}m';
+  if (minutes > 0) return '${minutes}m ${remainingSeconds}s';
+  return '${remainingSeconds}s';
+}
+
 int _parseYtDlpSpeedBps(String line) {
   final match = RegExp(r'(\d+(?:\.\d+)?)\s*([KMGT]?i?B)/s', caseSensitive: false)
       .firstMatch(line);
@@ -80,6 +90,7 @@ int _parseYtDlpTotalBytes(String line) {
 class _ActiveTask {
   bool cancelled = false;
   bool deletePartOnCancel = false;
+  bool resumeRequested = false;
   String? ytDlpProcessId;
   final List<HttpClient> clients = [];
 }
@@ -106,6 +117,7 @@ class NdmDownloadManager {
   final Map<int, _ActiveTask> _tasks = {};
   final List<DemoDownload> _pendingQueue = [];
   final Map<int, DemoDownload> _itemsById = {};
+  final Map<int, List<int>> _speedSamples = {};
   late final bool _nativeCompletionEventsEnabled;
 
   bool isRunning(int id) => _tasks.containsKey(id);
@@ -376,7 +388,85 @@ class NdmDownloadManager {
   }
 
   Future<void> startDownload(DemoDownload item) async {
-    if (_tasks.containsKey(item.id)) return;
+    final activeTask = _tasks[item.id];
+    if (activeTask != null) {
+      // A paused task must finish closing its sockets and files before a new
+      // worker starts. Remember the tap and restart it from the saved bytes.
+      if (activeTask.cancelled) activeTask.resumeRequested = true;
+      return;
+    }
+    final wasKnown = identical(_itemsById[item.id], item);
+    if (!wasKnown) {
+      final strategy = item.duplicateStrategy.clamp(0, 2).toInt();
+      var candidate = item.name;
+      var suffix = 1;
+      while (true) {
+        final inMemoryCollision = _itemsById.values.any((other) =>
+            other.id != item.id &&
+            other.folder == item.folder &&
+            other.name.toLowerCase() == candidate.toLowerCase());
+        if (inMemoryCollision && strategy == 2) {
+          item.status = DownloadStatus.failed;
+          item.errorDetails = 'A download with this name already exists.';
+          item.speedLabel = 'Duplicate file';
+          onUpdate();
+          return;
+        }
+        if (inMemoryCollision && strategy == 1) {
+          break;
+        }
+        if (inMemoryCollision) {
+          final dot = candidate.lastIndexOf('.');
+          final stem = dot > 0 ? candidate.substring(0, dot) : candidate;
+          final extension = dot > 0 ? candidate.substring(dot) : '';
+          candidate = '${stem.replaceFirst(RegExp(r' \([0-9]+\)$'), '')} ($suffix)$extension';
+          suffix++;
+          continue;
+        }
+        final fileCollision = File('${item.folder}/$candidate').existsSync();
+        if (fileCollision && strategy == 2) {
+          item.status = DownloadStatus.failed;
+          item.errorDetails = 'A file with this name already exists.';
+          item.speedLabel = 'Duplicate file';
+          onUpdate();
+          return;
+        }
+        if (fileCollision && strategy == 1) break;
+        if (fileCollision) {
+          final dot = candidate.lastIndexOf('.');
+          final stem = dot > 0 ? candidate.substring(0, dot) : candidate;
+          final extension = dot > 0 ? candidate.substring(dot) : '';
+          candidate = '${stem.replaceFirst(RegExp(r' \([0-9]+\)$'), '')} ($suffix)$extension';
+          suffix++;
+          continue;
+        }
+        final resolved = NdmFfi.resolveDuplicatePath(item.folder, candidate, strategy: strategy);
+        if (resolved == null) {
+          item.status = DownloadStatus.failed;
+          item.errorDetails = 'A file with this name already exists.';
+          item.speedLabel = 'Duplicate file';
+          onUpdate();
+          return;
+        }
+        candidate = File(resolved).uri.pathSegments.last;
+        final resolvedCollision = _itemsById.values.any((other) =>
+            other.id != item.id &&
+            other.folder == item.folder &&
+            other.name.toLowerCase() == candidate.toLowerCase());
+        if (!resolvedCollision) break;
+        if (strategy == 1) break;
+        final dot = candidate.lastIndexOf('.');
+        final stem = dot > 0 ? candidate.substring(0, dot) : candidate;
+        final extension = dot > 0 ? candidate.substring(dot) : '';
+        candidate = '${stem.replaceFirst(RegExp(r' \([0-9]+\)$'), '')} ($suffix)$extension';
+        suffix++;
+      }
+      item.name = candidate;
+      // The chosen path now belongs to this download. Keep it stable across
+      // pause/resume, even when the destination file has not been created yet.
+      item.duplicateStrategy = 1;
+    }
+    _speedSamples.remove(item.id);
     _itemsById[item.id] = item;
     if (NdmFfi.isLoaded) {
       NdmFfi.queueSetRunning(_queueId(item), true);
@@ -409,7 +499,7 @@ class NdmDownloadManager {
     final task = _ActiveTask();
     _tasks[item.id] = task;
 
-    final maxRetries = NdmStorage.maxDownloadRetries.clamp(0, 15);
+    final maxRetries = NdmStorage.maxDownloadRetries.clamp(0, 15).toInt();
     int attempt = 0;
 
     try {
@@ -476,6 +566,7 @@ class NdmDownloadManager {
           c.close(force: true);
         } catch (_) {}
       }
+      final resumeRequested = task.resumeRequested;
       _tasks.remove(item.id);
       NdmFfi.speedLimitReset(item.id);
       NdmFfi.retryReset(item.id);
@@ -489,6 +580,13 @@ class NdmDownloadManager {
       if (!NdmFfi.shouldKeepAliveService(activeDownloads: _tasks.length)) {
         NdmAndroidBridge.stopForegroundNotification();
       }
+      if (resumeRequested) {
+        item.status = DownloadStatus.paused;
+        item.speedBps = 0;
+        item.speedLabel = 'Paused';
+        onUpdate();
+        unawaited(startDownload(item));
+      }
     }
   }
 
@@ -499,8 +597,7 @@ class NdmDownloadManager {
 
   Future<File> _downloadWithYtDlpFallback(DemoDownload item, _ActiveTask task) async {
     final pageUrl = item.ytDlpPageUrl.trim().isNotEmpty ? item.ytDlpPageUrl : item.url;
-    final targetPath = NdmFfi.resolveDuplicatePath(item.folder, item.name, strategy: 0) ?? item.fullPath;
-    final target = File(targetPath);
+    final target = File(item.fullPath);
     final processId = 'ndm_ytdlp_${item.id}';
     final videoTemp = File('${target.path}.ndm-ytdlp-${item.id}.video');
     final audioTemp = File('${target.path}.ndm-ytdlp-${item.id}.audio');
@@ -590,9 +687,7 @@ class NdmDownloadManager {
             if (item.sizeBytes > 0 && item.speedBps > 0) {
               final remaining = (item.sizeBytes * (1 - item.progress)).round();
               final seconds = remaining ~/ item.speedBps;
-              item.etaLabel = seconds >= 60
-                  ? '${seconds ~/ 60}m ${seconds % 60}s'
-                  : '${seconds}s';
+              item.etaLabel = formatEtaSeconds(seconds);
             }
             onUpdate();
           },
@@ -737,7 +832,20 @@ class NdmDownloadManager {
           ? NdmFfi.httpResponseInfo(headStatus, item.url, {'content-disposition': contentDisposition, 'content-type': contentType}).filename
           : NdmFfi.extractFilenameFromDisposition(contentDisposition);
       if (extracted != null && extracted.isNotEmpty) {
-        item.name = extracted;
+        var candidate = extracted;
+        var suffix = 1;
+        while (_itemsById.values.any((other) =>
+                other.id != item.id &&
+                other.folder == item.folder &&
+                other.name.toLowerCase() == candidate.toLowerCase()) ||
+            File('${item.folder}/$candidate').existsSync()) {
+          final dot = extracted.lastIndexOf('.');
+          final stem = dot > 0 ? extracted.substring(0, dot) : extracted;
+          final extension = dot > 0 ? extracted.substring(dot) : '';
+          candidate = '$stem ($suffix)$extension';
+          suffix++;
+        }
+        item.name = candidate;
       }
     }
 
@@ -822,7 +930,7 @@ class NdmDownloadManager {
     item.name = finalFile.uri.pathSegments.last;
 
     final threads = (acceptRanges && totalBytes > 256 * 1024 && NdmStorage.dynamicPartSplitting)
-        ? item.threads.clamp(1, 32)
+        ? item.threads.clamp(1, 32).toInt()
         : 1;
 
     if (threads == 1) {
@@ -969,7 +1077,7 @@ class NdmDownloadManager {
         if (limitBps > 0) {
           final delayMs = NdmFfi.speedLimitDelayMs(item.id, chunk.length, limitBps);
           if (delayMs > 0) {
-            await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500)));
+            await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500).toInt()));
           }
         }
 
@@ -1088,38 +1196,54 @@ class NdmDownloadManager {
     final partBytes = List<int>.filled(threads, 0);
     final partTotals = List<int>.generate(threads, (i) {
       final p = item.parts[i];
-      return (p.endByte - p.startByte + 1).clamp(0, totalBytes);
+      return (p.endByte - p.startByte + 1).clamp(0, totalBytes).toInt();
     });
     for (int i = 0; i < threads; i++) {
       if (await segFiles[i].exists()) {
-        partBytes[i] = (await segFiles[i].length()).clamp(0, partTotals[i]);
+        partBytes[i] = (await segFiles[i].length()).clamp(0, partTotals[i]).toInt();
       }
     }
 
     int lastTotalBytes = partBytes.fold(0, (a, b) => a + b);
     final sw = Stopwatch()..start();
+    bool pollingFiles = false;
 
-    final timer = Timer.periodic(const Duration(milliseconds: 350), (_) {
-      if (task.cancelled) return;
-      final totalNow = partBytes.fold(0, (a, b) => a + b);
-      final dt = sw.elapsedMilliseconds / 1000.0;
-      sw.reset();
-      sw.start();
-      final bps = dt > 0 ? ((totalNow - lastTotalBytes) / dt) : 0.0;
-      lastTotalBytes = totalNow;
-      for (int i = 0; i < threads; i++) {
-        final p = partTotals[i] > 0 ? (partBytes[i] / partTotals[i]).clamp(0.0, 1.0) : 1.0;
-        item.parts[i] = DemoPart(
-          index: i + 1,
-          startByte: item.parts[i].startByte,
-          endByte: item.parts[i].endByte,
-          downloadedBytes: partBytes[i],
-          progress: p,
-          active: p < 1.0,
-          status: p >= 1.0 ? PartDownloadStatus.completed : PartDownloadStatus.downloading,
-        );
+    final timer = Timer.periodic(const Duration(milliseconds: 350), (_) async {
+      if (task.cancelled || pollingFiles) return;
+      pollingFiles = true;
+      try {
+        // Native range workers write directly to disk, so their byte counters
+        // only become available when a whole range finishes. Poll the files to
+        // keep the UI live while those workers are still receiving data.
+        for (int i = 0; i < threads; i++) {
+          if (NdmFfi.isLoaded && await segFiles[i].exists()) {
+            partBytes[i] = (await segFiles[i].length()).clamp(0, partTotals[i]).toInt();
+          }
+        }
+        final totalNow = partBytes.fold(0, (a, b) => a + b);
+        final dt = sw.elapsedMilliseconds / 1000.0;
+        sw.reset();
+        sw.start();
+        final bps = dt > 0 ? ((totalNow - lastTotalBytes).clamp(0, totalBytes) / dt) : 0.0;
+        lastTotalBytes = totalNow;
+        for (int i = 0; i < threads; i++) {
+          final p = partTotals[i] > 0 ? (partBytes[i] / partTotals[i]).clamp(0.0, 1.0).toDouble() : 1.0;
+          item.parts[i] = DemoPart(
+            index: i + 1,
+            startByte: item.parts[i].startByte,
+            endByte: item.parts[i].endByte,
+            downloadedBytes: partBytes[i],
+            progress: p,
+            active: p < 1.0,
+            status: p >= 1.0 ? PartDownloadStatus.completed : PartDownloadStatus.downloading,
+          );
+        }
+        _updateProgress(item, totalNow, totalBytes, bps.round());
+      } catch (_) {
+        // A segment file may be renamed or removed while cancellation unwinds.
+      } finally {
+        pollingFiles = false;
       }
-      _updateProgress(item, totalNow, totalBytes, bps.round());
     });
 
     try {
@@ -1142,7 +1266,7 @@ class NdmDownloadManager {
             append: partBytes[i] > 0,
           );
           if (result.status != 206) partBytes[i] = 0;
-          partBytes[i] = (await segFiles[i].length()).clamp(0, partTotals[i]);
+          partBytes[i] = (await segFiles[i].length()).clamp(0, partTotals[i]).toInt();
         } else {
           final client = _createClient(uri, item);
           task.clients.add(client);
@@ -1167,7 +1291,7 @@ class NdmDownloadManager {
               final limitBps = getEffectiveSpeedLimitBps(item);
               if (limitBps > 0) {
                 final delayMs = NdmFfi.speedLimitDelayMs(item.id, chunk.length, limitBps);
-                if (delayMs > 0) await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500)));
+                if (delayMs > 0) await Future<void>.delayed(Duration(milliseconds: delayMs.clamp(1, 500).toInt()));
               }
             }
           } finally {
@@ -1191,12 +1315,14 @@ class NdmDownloadManager {
     }
 
     item.status = DownloadStatus.merging;
-    item.speedLabel = 'Merging parts…';
+    item.speedLabel = 'Joining download parts…';
     item.speedBps = 0;
     onUpdate();
 
     final partPaths = segFiles.where((f) => f.existsSync()).map((f) => f.path).toList();
-    final nativeBytes = NdmFfi.mergeSegmentFiles(workFile.path, partPaths);
+    final nativeBytes = await Isolate.run(
+      () => NdmFfi.mergeSegmentFiles(workFile.path, partPaths),
+    );
     if (nativeBytes < 0) {
       final outSink = workFile.openWrite(mode: FileMode.write);
       for (final sf in segFiles) {
@@ -1284,14 +1410,71 @@ class NdmDownloadManager {
     final totalSegs = urls.length;
     int doneSegs = 0;
     int totalReceived = 0;
-    int lastBytes = 0;
     final sw = Stopwatch()..start();
+    var lastEtaSampleAt = DateTime.now();
+    var lastEtaSampleDone = 0;
+    final segmentRates = <double>[];
 
-    final workers = item.threads.clamp(1, 16);
+    final workers = item.threads.clamp(1, 16).toInt();
     int nextIdx = 0;
     final segFiles = List<File>.generate(totalSegs, (i) => File('${tmpDir.path}/seg_$i.bin'));
+    bool pollingFiles = false;
+    final progressTimer = Timer.periodic(const Duration(milliseconds: 500), (_) async {
+      if (task.cancelled || pollingFiles) return;
+      pollingFiles = true;
+      try {
+        var actualBytes = 0;
+        for (int i = 0; i < totalSegs; i++) {
+          final plain = segFiles[i];
+          final encrypted = File('${tmpDir.path}/enc_$i.bin');
+          final plainBytes = await plain.exists() ? await plain.length() : 0;
+          final encryptedBytes = await encrypted.exists() ? await encrypted.length() : 0;
+          actualBytes += plainBytes > encryptedBytes ? plainBytes : encryptedBytes;
+        }
+        final now = sw.elapsedMilliseconds;
+        final elapsed = now >= 500 ? now : 0;
+        if (elapsed == 0) return;
+        final delta = actualBytes - totalReceived;
+        final bps = delta > 0 ? (delta * 1000 / elapsed).round() : 0;
+        totalReceived = actualBytes;
+        sw.reset();
+        sw.start();
+        final displayBps = _smoothSpeed(item, bps);
+        item.progress = totalSegs > 0 ? (doneSegs / totalSegs).clamp(0.0, 1.0).toDouble() : 0.0;
+        item.downloadedLabel = '$doneSegs/$totalSegs segs (${formatBytes(actualBytes)})';
+        item.totalLabel = '$totalSegs segs';
+        item.speedBps = displayBps;
+        item.speedLabel = displayBps > 0 ? '${formatBytes(displayBps)}/s' : '0 B/s';
+        final etaNow = DateTime.now();
+        final etaElapsedMs = etaNow.difference(lastEtaSampleAt).inMilliseconds;
+        if (etaElapsedMs >= 500) {
+          final completedSinceSample = doneSegs - lastEtaSampleDone;
+          if (completedSinceSample > 0) {
+            segmentRates.add(completedSinceSample * 1000 / etaElapsedMs);
+            if (segmentRates.length > 5) segmentRates.removeAt(0);
+          }
+          lastEtaSampleDone = doneSegs;
+          lastEtaSampleAt = etaNow;
+        }
+        if (segmentRates.isNotEmpty && doneSegs < totalSegs) {
+          final averageSegmentsPerSecond =
+              segmentRates.fold<double>(0, (sum, rate) => sum + rate) / segmentRates.length;
+          final remainingSeconds = ((totalSegs - doneSegs) / averageSegmentsPerSecond).ceil();
+          item.etaLabel = formatEtaSeconds(remainingSeconds);
+        } else {
+          item.etaLabel = '—';
+        }
+        onUpdate();
+      } catch (_) {
+        // A file can disappear between exists() and length() while a task is
+        // being canceled. The next sample will reconcile it again.
+      } finally {
+        pollingFiles = false;
+      }
+    });
 
-    await Future.wait(List.generate(workers, (_) async {
+    try {
+      await Future.wait(List.generate(workers, (_) async {
       while (!task.cancelled) {
         final idx = nextIdx++;
         if (idx >= totalSegs) break;
@@ -1312,7 +1495,9 @@ class NdmDownloadManager {
             uri: segUri,
             path: writeTarget.path,
           );
-          totalReceived += result.bytesWritten;
+          if (result.bytesWritten < 0) {
+            throw HttpException('HLS segment $idx failed (code ${result.bytesWritten})', uri: segUri);
+          }
         } else {
           final c = _createClient(segUri, item);
           task.clients.add(c);
@@ -1325,7 +1510,6 @@ class NdmDownloadManager {
             await for (final chunk in res) {
               if (task.cancelled) break;
               sink.add(chunk);
-              totalReceived += chunk.length;
             }
             await sink.flush();
             await sink.close();
@@ -1358,27 +1542,29 @@ class NdmDownloadManager {
           }
           doneSegs++;
 
-          final elapsed = sw.elapsedMilliseconds;
-          if (elapsed >= 350) {
-            final bps = ((totalReceived - lastBytes) / (elapsed / 1000.0)).round();
-            lastBytes = totalReceived;
-            sw.reset();
-            sw.start();
-            item.progress = (doneSegs / totalSegs).clamp(0.0, 1.0);
-            item.downloadedLabel = '$doneSegs/$totalSegs segs (${formatBytes(totalReceived)})';
-            item.totalLabel = '$totalSegs segs';
-            item.speedBps = bps;
-            item.speedLabel = '${formatBytes(bps)}/s';
-            item.etaLabel = '—';
-            onUpdate();
-          }
         } finally {
           // The native transport owns its file handle; Dart fallback closes above.
         }
       }
-    }));
+      }));
+    } finally {
+      progressTimer.cancel();
+    }
 
     if (task.cancelled) return;
+
+    totalReceived = 0;
+    for (final segmentFile in segFiles) {
+      if (await segmentFile.exists()) totalReceived += await segmentFile.length();
+    }
+    doneSegs = totalSegs;
+    item.progress = 1;
+    item.downloadedLabel = '$doneSegs/$totalSegs segs (${formatBytes(totalReceived)})';
+    item.totalLabel = '$totalSegs segs';
+    item.speedBps = 0;
+    item.speedLabel = '0 B/s';
+    item.etaLabel = '—';
+    onUpdate();
 
     item.status = DownloadStatus.merging;
     item.speedLabel = 'Merging segments…';
@@ -1387,7 +1573,9 @@ class NdmDownloadManager {
 
     final finalFile = File(finalPath);
     final partPaths = segFiles.where((f) => f.existsSync()).map((f) => f.path).toList();
-    final nativeBytes = NdmFfi.mergeSegmentFiles(finalFile.path, partPaths);
+    final nativeBytes = await Isolate.run(
+      () => NdmFfi.mergeSegmentFiles(finalFile.path, partPaths),
+    );
     if (nativeBytes < 0) {
       final outSink = finalFile.openWrite();
       for (final sf in segFiles) {
@@ -1445,7 +1633,9 @@ class NdmDownloadManager {
         if (aSegFiles.isNotEmpty && !task.cancelled) {
           final aMerged = File('$finalPath.hls_audio.ts');
           final aPaths = aSegFiles.map((f) => f.path).toList();
-          final mergedBytes = NdmFfi.mergeSegmentFiles(aMerged.path, aPaths);
+          final mergedBytes = await Isolate.run(
+            () => NdmFfi.mergeSegmentFiles(aMerged.path, aPaths),
+          );
           try {
             await aTmp.delete(recursive: true);
           } catch (_) {}
@@ -1500,7 +1690,9 @@ class NdmDownloadManager {
     item.isMissingOnDisk = false;
 
     if (item.expectedChecksum.trim().isNotEmpty) {
-      final hash = NdmFfi.computeFileChecksum(finalFile.path, item.checksumAlgorithm);
+      final hash = await Isolate.run(
+        () => NdmFfi.computeFileChecksum(finalFile.path, item.checksumAlgorithm),
+      );
       if (hash != null) {
         item.calculatedChecksum = hash;
         final match = hash.toLowerCase() == item.expectedChecksum.trim().toLowerCase();
@@ -1529,17 +1721,21 @@ class NdmDownloadManager {
 
   void _updateProgress(DemoDownload item, int received, int totalBytes, int bps) {
     final progressPercent = totalBytes > 0
-        ? (NdmFfi.isLoaded ? NdmFfi.calcPercent(received, totalBytes) : (received * 100 ~/ totalBytes)).clamp(0, 100)
+        ? (NdmFfi.isLoaded ? NdmFfi.calcPercent(received, totalBytes) : (received * 100 ~/ totalBytes)).clamp(0, 100).toInt()
         : 0;
     final prog = progressPercent / 100.0;
     item.progress = prog;
     item.downloadedLabel = formatBytes(received);
-    item.speedBps = bps;
-    item.speedLabel = bps > 0 ? '${formatBytes(bps)}/s' : '0 B/s';
-    if (totalBytes > 0 && bps > 0) {
-      final rem = NdmFfi.calcEtaSeconds(totalBytes - received, bps);
+    final samples = _speedSamples.putIfAbsent(item.id, () => <int>[]);
+    samples.add(bps < 0 ? 0 : bps);
+    if (samples.length > 5) samples.removeAt(0);
+    final displayBps = (samples.fold<int>(0, (sum, value) => sum + value) / samples.length).round();
+    item.speedBps = displayBps;
+    item.speedLabel = displayBps > 0 ? '${formatBytes(displayBps)}/s' : '0 B/s';
+    if (totalBytes > 0 && displayBps > 0) {
+      final rem = NdmFfi.calcEtaSeconds((totalBytes - received).clamp(0, totalBytes).toInt(), displayBps);
       if (rem >= 0) {
-        item.etaLabel = rem >= 60 ? '${rem ~/ 60}m ${rem % 60}s' : '${rem}s';
+        item.etaLabel = formatEtaSeconds(rem);
       } else {
         item.etaLabel = '—';
       }
@@ -1553,6 +1749,13 @@ class NdmDownloadManager {
       text: '$progressPercent% · ${item.speedLabel}',
       progressPercent: progressPercent,
     );
+  }
+
+  int _smoothSpeed(DemoDownload item, int bps) {
+    final samples = _speedSamples.putIfAbsent(item.id, () => <int>[]);
+    samples.add(bps < 0 ? 0 : bps);
+    if (samples.length > 5) samples.removeAt(0);
+    return (samples.fold<int>(0, (sum, value) => sum + value) / samples.length).round();
   }
 
   void pauseDownload(int id) {
@@ -1572,6 +1775,14 @@ class NdmDownloadManager {
         return;
       }
       task.cancelled = true;
+      final item = _itemsById[id];
+      if (item != null) {
+        item.status = DownloadStatus.paused;
+        item.speedBps = 0;
+        item.speedLabel = 'Paused';
+        item.etaLabel = '—';
+        onUpdate();
+      }
       NdmFfi.cancelHttpDownload(id);
       final ytDlpProcessId = task.ytDlpProcessId;
       if (ytDlpProcessId != null) {
@@ -1586,10 +1797,31 @@ class NdmDownloadManager {
       }
       return;
     }
+    final removedPending = _pendingQueue.any((e) => e.id == id);
     _pendingQueue.removeWhere((e) => e.id == id);
     final task = _tasks[id];
-    if (task == null) return;
+    if (task == null) {
+      if (removedPending) {
+        final item = _itemsById[id];
+        if (item != null) {
+          item.status = DownloadStatus.paused;
+          item.speedBps = 0;
+          item.speedLabel = 'Paused';
+          item.etaLabel = '—';
+          onUpdate();
+        }
+      }
+      return;
+    }
     task.cancelled = true;
+    final item = _itemsById[id];
+    if (item != null) {
+      item.status = DownloadStatus.paused;
+      item.speedBps = 0;
+      item.speedLabel = 'Paused';
+      item.etaLabel = '—';
+      onUpdate();
+    }
     final ytDlpProcessId = task.ytDlpProcessId;
     if (ytDlpProcessId != null) {
       NdmAndroidBridge.cancelYtDlpDownload(ytDlpProcessId);

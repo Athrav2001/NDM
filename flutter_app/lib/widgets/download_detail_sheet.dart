@@ -72,16 +72,26 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 18),
-                  decoration: BoxDecoration(
-                    color: p.cardBorder,
-                    borderRadius: BorderRadius.circular(NeoRadii.pill),
+              Row(
+                children: [
+                  const Spacer(),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: p.cardBorder,
+                      borderRadius: BorderRadius.circular(NeoRadii.pill),
+                    ),
                   ),
-                ),
+                  const Spacer(),
+                  IconButton(
+                    constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(context),
+                    icon: Icon(Icons.close_rounded, color: p.textSecondary),
+                  ),
+                ],
               ),
               Container(
                 width: 64,
@@ -145,34 +155,6 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
                   icon: const Icon(Icons.open_in_new_rounded),
                   label: const Text('Open'),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-                      onPressed: () {
-                        Navigator.pop(context);
-                        widget.onRename();
-                      },
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                      label: const Text('Edit'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
-                      onPressed: () {
-                        Navigator.pop(context);
-                        widget.onRemove();
-                      },
-                      icon: Icon(Icons.delete_outline_rounded, color: p.statusError, size: 18),
-                      label: Text('Delete', style: TextStyle(color: p.statusError)),
-                    ),
-                  ),
-                ],
               ),
             ],
           ),
@@ -317,12 +299,13 @@ class _DownloadDetailSheetState extends State<DownloadDetailSheet> {
                           if (stop != true || !mounted) return;
                         }
                         widget.onTogglePause();
-                        if (mounted) Navigator.pop(context);
                       },
-                      icon: Icon(item.status == DownloadStatus.paused
+                      icon: Icon(item.status == DownloadStatus.paused || item.status == DownloadStatus.failed
                           ? Icons.play_arrow_rounded
                           : Icons.pause_rounded),
-                      label: Text(item.status == DownloadStatus.paused ? 'Resume' : 'Pause'),
+                      label: Text(item.status == DownloadStatus.paused || item.status == DownloadStatus.failed
+                          ? 'Resume'
+                          : 'Pause'),
                     ),
                   ),
                 ),

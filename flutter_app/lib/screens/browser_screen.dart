@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
@@ -11,6 +12,8 @@ import '../models/demo_models.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/neo_card.dart';
 import 'adblock_screen.dart';
+
+typedef _SniffedMediaDetails = ({int durationSeconds, int sizeBytes});
 
 class BrowserScreen extends StatefulWidget {
   final void Function(DemoGrabbedMedia media) onDownloadGrabbed;
@@ -47,6 +50,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
   String? _pendingNativeUrl;
   final List<DemoGrabbedMedia> _grabbedMedia = [];
   final Set<String> _expandedHlsUrls = {};
+  final Set<String> _durationProbePages = {};
+  final Set<String> _sizeProbeUrls = {};
+  final ValueNotifier<Map<String, _SniffedMediaDetails>> _sniffedMediaDetails =
+      ValueNotifier<Map<String, _SniffedMediaDetails>>(<String, _SniffedMediaDetails>{});
 
   late final List<DemoBrowserTab> _tabs;
   int _activeTabIndex = 0;
@@ -317,6 +324,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
     final info = NdmFfi.classifyMediaUrl(url);
     if (info == null) return;
+    final pageUrl = _activeTab.url;
 
     if (!mounted) return;
     setState(() {
@@ -331,22 +339,171 @@ class _BrowserScreenState extends State<BrowserScreen> {
               : (info.group == 'Audio' ? 'Audio' : 'Direct'),
           codec: info.group == 'Streams' ? 'HLS/DASH' : info.format,
           sizeBytes: 0,
-          sizeLabel: 'Detected',
+          sizeLabel: info.group == 'Video' || info.group == 'Audio'
+              ? 'Size unknown'
+              : 'Detected',
           source: 'SNIFFED',
           url: url,
           hasVideo: info.hasVideo,
           hasAudio: info.hasAudio,
           autoMerge: info.autoMerge,
           headersRaw: headersRaw,
+          pageUrl: pageUrl,
         ),
       );
     });
     _publishLiveLinks();
 
+    if (info.hasVideo) unawaited(_probeSniffedVideoDurations(pageUrl));
+    if (info.group == 'Video' || info.group == 'Audio') {
+      unawaited(_probeSniffedMediaSize(url, headersRaw));
+    }
+
     if (info.format == 'HLS' && !_expandedHlsUrls.contains(url)) {
       _expandedHlsUrls.add(url);
       await _expandHlsVariants(url, info.title);
     }
+  }
+
+  Future<void> _probeSniffedVideoDurations(String pageUrl) async {
+    final channel = _nativeWebCh;
+    if (channel == null || pageUrl.isEmpty || !_durationProbePages.add(pageUrl)) return;
+    try {
+      for (var attempt = 0; attempt < 12; attempt++) {
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        if (!mounted || _activeTab.url != pageUrl) return;
+
+        final response = await channel.invokeMethod<List<dynamic>>('getVideoMetadata');
+        final metadata = <({String url, double duration, bool playing})>[];
+        for (final raw in response ?? const <dynamic>[]) {
+          if (raw is! Map) continue;
+          final entry = raw.cast<String, dynamic>();
+          final duration = (entry['duration'] as num?)?.toDouble() ?? 0;
+          if (duration.isFinite && duration > 0) {
+            metadata.add((
+              url: entry['url'] as String? ?? '',
+              duration: duration,
+              playing: entry['playing'] as bool? ?? false,
+            ));
+          }
+        }
+        if (metadata.isEmpty) continue;
+
+        final durations = <String, int>{};
+        for (final media in _grabbedMedia) {
+          if (media.source != 'SNIFFED' || !media.hasVideo || media.pageUrl != pageUrl) {
+            continue;
+          }
+          final matching = metadata.where((entry) => _sameMediaUrl(entry.url, media.url));
+          final playing = metadata.where((entry) => entry.playing).toList();
+          final match = matching.isNotEmpty
+              ? matching.first
+              : (playing.length == 1
+                  ? playing.single
+                  : (metadata.length == 1 ? metadata.single : null));
+          if (match != null) durations[media.url] = match.duration.round();
+        }
+        if (durations.isNotEmpty) {
+          for (final entry in durations.entries) {
+            _updateSniffedMediaDetails(entry.key, durationSeconds: entry.value);
+          }
+          return;
+        }
+      }
+    } catch (_) {
+      // Duration is optional metadata; retain the sniffed row if the page blocks inspection.
+    } finally {
+      _durationProbePages.remove(pageUrl);
+    }
+  }
+
+  bool _sameMediaUrl(String first, String second) {
+    if (first == second) return true;
+    final a = Uri.tryParse(first);
+    final b = Uri.tryParse(second);
+    return a != null && b != null && a.host == b.host && a.path == b.path;
+  }
+
+  Future<void> _probeSniffedMediaSize(String url, String headersRaw) async {
+    if (!_sizeProbeUrls.add(url)) return;
+    final uri = Uri.tryParse(url);
+    if (uri == null || !(uri.isScheme('http') || uri.isScheme('https'))) {
+      _sizeProbeUrls.remove(url);
+      return;
+    }
+
+    final headClient = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    if (NdmStorage.ignoreSslCertificates) {
+      headClient.badCertificateCallback = (_, __, ___) => true;
+    }
+    try {
+      final request = await headClient.openUrl('HEAD', uri);
+      _applySniffedHeaders(request.headers, headersRaw);
+      final response = await request.close();
+      if (response.statusCode >= 200 && response.statusCode < 400 &&
+          response.contentLength > 0) {
+        _updateSniffedMediaDetails(url, sizeBytes: response.contentLength);
+        _sizeProbeUrls.remove(url);
+        return;
+      }
+    } catch (_) {
+      // Some media hosts reject HEAD; try a one-byte range request below.
+    } finally {
+      headClient.close(force: true);
+    }
+
+    final rangeClient = HttpClient()..connectionTimeout = const Duration(seconds: 12);
+    if (NdmStorage.ignoreSslCertificates) {
+      rangeClient.badCertificateCallback = (_, __, ___) => true;
+    }
+    try {
+      final request = await rangeClient.getUrl(uri);
+      _applySniffedHeaders(request.headers, headersRaw);
+      request.headers.set(HttpHeaders.rangeHeader, 'bytes=0-0');
+      final response = await request.close();
+      final contentRange = response.headers.value('content-range') ?? '';
+      final totalMatch = RegExp(r'/([0-9]+)$').firstMatch(contentRange);
+      final totalBytes = int.tryParse(totalMatch?.group(1) ?? '') ??
+          (response.statusCode == HttpStatus.ok ? response.contentLength : 0);
+      if (totalBytes > 0) _updateSniffedMediaDetails(url, sizeBytes: totalBytes);
+    } catch (_) {
+      // Size is optional metadata; keep the detected media row if the host blocks probes.
+    } finally {
+      rangeClient.close(force: true);
+      _sizeProbeUrls.remove(url);
+    }
+  }
+
+  void _applySniffedHeaders(HttpHeaders target, String rawHeaders) {
+    const blockedHeaders = {'host', 'content-length', 'connection', 'range'};
+    for (final line in rawHeaders.split(RegExp(r'\r?\n'))) {
+      final colon = line.indexOf(':');
+      if (colon <= 0) continue;
+      final name = line.substring(0, colon).trim();
+      final value = line.substring(colon + 1).trim();
+      if (name.isEmpty || value.isEmpty || blockedHeaders.contains(name.toLowerCase())) continue;
+      try {
+        target.set(name, value);
+      } catch (_) {
+        // Ignore headers forbidden by HttpClient.
+      }
+    }
+  }
+
+  void _updateSniffedMediaDetails(
+    String url, {
+    int? durationSeconds,
+    int? sizeBytes,
+  }) {
+    if (!mounted) return;
+    final previous = _sniffedMediaDetails.value[url] ?? (durationSeconds: 0, sizeBytes: 0);
+    _sniffedMediaDetails.value = {
+      ..._sniffedMediaDetails.value,
+      url: (
+        durationSeconds: durationSeconds ?? previous.durationSeconds,
+        sizeBytes: sizeBytes ?? previous.sizeBytes,
+      ),
+    };
   }
 
   Future<void> _expandHlsVariants(String playlistUrl, String baseTitle) async {
@@ -389,6 +546,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
             hasAudio: true,
             autoMerge: true,
             partsCount: variantInfo?.segments.length ?? 0,
+            durationSeconds: duration,
           ));
         }
         for (final a in parsed.audioTracks) {
@@ -455,6 +613,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
   @override
   void dispose() {
     _urlCtrl.dispose();
+    _sniffedMediaDetails.dispose();
     super.dispose();
   }
 
@@ -518,6 +677,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
               ytDlpUsedCookies: m['usedCookies'] as bool? ?? false,
               ytDlpInfoJsonPath: m['infoJsonPath'] as String? ?? '',
               partsCount: (m['partsCount'] as num?)?.toInt() ?? 0,
+              durationSeconds: (m['duration'] as num?)?.toInt() ?? 0,
             ),
           );
           added++;
@@ -535,6 +695,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       backgroundColor: Colors.transparent,
       builder: (_) => _GrabberSheet(
         mediaList: _grabbedMedia,
+        mediaDetails: _sniffedMediaDetails,
         pageUrl: _activeTab.url,
         onRescan: _sniffPageMedia,
         onYtDlpExtract: _runYtDlpExtraction,
@@ -1681,6 +1842,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
 
 class _GrabberSheet extends StatefulWidget {
   final List<DemoGrabbedMedia> mediaList;
+  final ValueListenable<Map<String, _SniffedMediaDetails>> mediaDetails;
   final String pageUrl;
   final Future<void> Function() onRescan;
   final Future<int> Function() onYtDlpExtract;
@@ -1690,6 +1852,7 @@ class _GrabberSheet extends StatefulWidget {
 
   const _GrabberSheet({
     required this.mediaList,
+    required this.mediaDetails,
     required this.pageUrl,
     required this.onRescan,
     required this.onYtDlpExtract,
@@ -1710,6 +1873,15 @@ class _GrabberSheetState extends State<_GrabberSheet> {
   String _ytStatus = '';
   bool _bulkMode = false;
   final Set<String> _selectedUrls = {};
+
+  String _formatGrabberBytes(int bytes) {
+    const mb = 1024 * 1024;
+    const gb = mb * 1024;
+    if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(2)} GB';
+    if (bytes >= mb) return '${(bytes / mb).toStringAsFixed(1)} MB';
+    if (bytes >= 1024) return '${(bytes / 1024).round()} KB';
+    return '$bytes B';
+  }
 
   List<DemoGrabbedMedia> get _items {
     final visible = widget.mediaList.where((m) {
@@ -1997,11 +2169,36 @@ class _GrabberSheetState extends State<_GrabberSheet> {
                                       fontWeight: FontWeight.w700,
                                       fontSize: 13)),
                               const SizedBox(height: 3),
-                              Text(
-                                '${m.quality} • ${m.codec} • ${m.sizeLabel}${m.partsCount > 0 ? ' • ${m.partsCount} segments' : ''}',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(color: p.textSecondary, fontSize: 11),
+                              ValueListenableBuilder<Map<String, _SniffedMediaDetails>>(
+                                valueListenable: widget.mediaDetails,
+                                builder: (context, detailsByUrl, _) {
+                                  final details = detailsByUrl[m.url];
+                                  final size = details != null && details.sizeBytes > 0
+                                      ? _formatGrabberBytes(details.sizeBytes)
+                                      : m.sizeLabel;
+                                  final duration = details?.durationSeconds ?? m.durationSeconds;
+                                  return Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '${m.quality} • ${m.codec} • $size${m.partsCount > 0 ? ' • ${m.partsCount} segments' : ''}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(color: p.textSecondary, fontSize: 11),
+                                      ),
+                                      if (duration > 0)
+                                        Padding(
+                                          padding: const EdgeInsets.only(top: 3),
+                                          child: Text(
+                                            'Duration • ${(duration / 60).toStringAsFixed(2).padLeft(5, '0')} min',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(color: p.textSecondary, fontSize: 11),
+                                          ),
+                                        ),
+                                    ],
+                                  );
+                                },
                               ),
                               const SizedBox(height: 4),
                               Wrap(

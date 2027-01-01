@@ -13,6 +13,12 @@ import '../widgets/neo_dialogs.dart';
 import 'categories_screen.dart';
 import 'file_checksum_screen.dart';
 
+String _downloadProgressSummary(DemoDownload item) {
+  final percent = item.progress > 0 || item.isRunning ? '${(item.progress * 100).round()}% • ' : '';
+  final eta = item.isRunning && item.etaLabel != '—' ? ' • ${item.etaLabel} left' : '';
+  return '$percent${item.downloadedLabel} / ${item.totalLabel} • ${item.speedLabel}$eta';
+}
+
 class DownloadsScreen extends StatefulWidget {
   final List<DemoDownload> downloads;
   final String totalSpeedLabel;
@@ -522,7 +528,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                                     const SizedBox(width: 6),
                                     Expanded(
                                       child: Text(
-                                        '${item.downloadedLabel} / ${item.totalLabel} • ${item.speedLabel}',
+                                        _downloadProgressSummary(item),
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis,
                                         style: TextStyle(color: p.textSecondary, fontSize: 11.5),

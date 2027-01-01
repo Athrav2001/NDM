@@ -411,6 +411,7 @@ object YtDlpBridge {
                 map["quality"] = quality
                 map["codec"] = listOf(vcodec, effectiveAcodec).filter { it.isNotEmpty() && it != "none" }.joinToString(" / ")
                 map["sizeBytes"] = totalSize
+                map["duration"] = duration
                 map["partsCount"] = f.optJSONArray("fragments")?.length() ?: 0
                 map["url"] = directUrl
                 map["pageUrl"] = pageUrl
@@ -446,6 +447,7 @@ object YtDlpBridge {
                         "quality" to if (height > 0) "${height}p" else "Best",
                         "codec" to ext,
                         "sizeBytes" to size,
+                        "duration" to duration,
                         "url" to singleUrl,
                         "pageUrl" to pageUrl,
                         "formatId" to info.optString("format_id", ""),

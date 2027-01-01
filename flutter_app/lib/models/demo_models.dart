@@ -253,6 +253,7 @@ class DemoGrabbedMedia {
   final bool ytDlpUsedCookies;
   final String ytDlpInfoJsonPath;
   final int partsCount;
+  final int durationSeconds;
 
   const DemoGrabbedMedia({
     required this.title,
@@ -277,6 +278,7 @@ class DemoGrabbedMedia {
     this.ytDlpUsedCookies = false,
     this.ytDlpInfoJsonPath = '',
     this.partsCount = 0,
+    this.durationSeconds = 0,
   });
 
   String get streamBadge {

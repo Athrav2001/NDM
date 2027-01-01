@@ -25,6 +25,8 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
+import org.json.JSONArray
+import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import java.util.Locale
 
@@ -409,6 +411,42 @@ class NdmNativeWebView(
             "getCookies" -> {
                 val url = call.argument<String>("url") ?: currentPageUrl
                 result.success(CookieManager.getInstance().getCookie(url).orEmpty())
+            }
+            "getVideoMetadata" -> {
+                val script = """
+                    (function() {
+                      return JSON.stringify(Array.from(document.querySelectorAll('video'))
+                        .map(function(video) {
+                          return {
+                            url: video.currentSrc || video.src || '',
+                            duration: Number.isFinite(video.duration) ? video.duration : 0,
+                            playing: !video.paused && !video.ended
+                          };
+                        })
+                        .filter(function(video) { return video.duration > 0; }));
+                    })()
+                """.trimIndent()
+                webView.evaluateJavascript(script) { encoded ->
+                    val decoded = runCatching {
+                        JSONTokener(encoded ?: "\"[]\"").nextValue() as? String
+                    }.getOrNull().orEmpty()
+                    val videos = runCatching { JSONArray(decoded) }.getOrNull()
+                    val metadata = if (videos == null) {
+                        emptyList()
+                    } else {
+                        (0 until videos.length()).mapNotNull { index ->
+                            val video = videos.optJSONObject(index) ?: return@mapNotNull null
+                            val duration = video.optDouble("duration", 0.0)
+                            if (!duration.isFinite() || duration <= 0.0) return@mapNotNull null
+                            mapOf(
+                                "url" to video.optString("url", ""),
+                                "duration" to duration,
+                                "playing" to video.optBoolean("playing", false),
+                            )
+                        }
+                    }
+                    result.success(metadata)
+                }
             }
             else -> result.notImplemented()
         }
