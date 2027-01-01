@@ -1418,10 +1418,13 @@ class _BrowserScreenState extends State<BrowserScreen> {
   void _openBrowserMenu() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final p = ctx.neo;
+        final maxH = MediaQuery.of(ctx).size.height * 0.85;
         return Container(
+          constraints: BoxConstraints(maxHeight: maxH),
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           decoration: BoxDecoration(
             color: p.surface,
@@ -1430,9 +1433,10 @@ class _BrowserScreenState extends State<BrowserScreen> {
             ),
             border: Border.all(color: p.cardBorder),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
               if (_activeTab.url.isNotEmpty)
                 ListTile(
                   leading: Icon(Icons.bookmark_add_outlined, color: p.accentBright),
@@ -1496,6 +1500,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
                 },
               ),
             ],
+            ),
           ),
         );
       },

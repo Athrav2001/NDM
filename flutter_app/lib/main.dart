@@ -229,11 +229,20 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
   }
 
   DownloadStatus _mapNativeStatus(int s) => switch (s) {
-        1 || 2 => DownloadStatus.downloading,
-        3 => DownloadStatus.paused,
-        4 => DownloadStatus.completed,
-        5 => DownloadStatus.failed,
+        0 => DownloadStatus.paused, // Added
+        1 => DownloadStatus.downloading, // Downloading
+        2 => DownloadStatus.paused, // Paused
+        3 => DownloadStatus.completed, // Completed
+        4 => DownloadStatus.failed, // Failed
         _ => DownloadStatus.paused,
+      };
+
+  PartDownloadStatus _mapNativePartStatus(int s) => switch (s) {
+        1 => PartDownloadStatus.downloading,
+        2 => PartDownloadStatus.completed,
+        3 => PartDownloadStatus.paused,
+        4 => PartDownloadStatus.error,
+        _ => PartDownloadStatus.idle,
       };
 
   void _syncFromNative() {
@@ -253,11 +262,32 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
         final etaSec = (m['etaSec'] as num?)?.toInt() ?? 0;
         final status = _mapNativeStatus((m['status'] as num?)?.toInt() ?? 0);
         final prev = _downloads.where((d) => d.id == id).firstOrNull;
+        final rawParts = m['parts'] as List?;
+        final parsedParts = <DemoPart>[];
+        if (rawParts != null) {
+          for (final rp in rawParts) {
+            final pm = Map<String, dynamic>.from(rp as Map);
+            final pStart = (pm['start'] as num?)?.toInt() ?? 0;
+            final pEnd = (pm['end'] as num?)?.toInt() ?? 0;
+            final pDone = (pm['downloaded'] as num?)?.toInt() ?? 0;
+            final pLen = (pEnd >= pStart) ? (pEnd - pStart + 1) : 0;
+            final pStatus = _mapNativePartStatus((pm['status'] as num?)?.toInt() ?? 0);
+            parsedParts.add(DemoPart(
+              index: (pm['index'] as num?)?.toInt() ?? 1,
+              startByte: pStart,
+              endByte: pEnd,
+              downloadedBytes: pDone,
+              progress: pLen > 0 ? (pDone / pLen).clamp(0.0, 1.0) : 0.0,
+              active: pStatus == PartDownloadStatus.downloading,
+              status: pStatus,
+            ));
+          }
+        }
         rebuilt.add(DemoDownload(
           id: id,
           name: name,
           url: (m['url'] ?? '').toString(),
-          kind: (m['kind'] ?? 'HTTP').toString(),
+          kind: (m['kind'] ?? 'HTTP').toString().toUpperCase(),
           status: status,
           category: prev?.category ?? guessCategory(name),
           categoryLabel: prev?.categoryLabel ?? 'General',
@@ -271,7 +301,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           threads: (m['threads'] as num?)?.toInt() ?? NdmPrefs.defaultThreads,
           folder: (m['folder'] ?? NdmPrefs.defaultFolder).toString(),
           errorDetails: (m['error'] ?? '').toString().isEmpty ? null : m['error'].toString(),
-          parts: prev?.parts ?? const [],
+          parts: parsedParts.isNotEmpty ? parsedParts : (prev?.parts ?? const []),
           headersRaw: (m['headers'] ?? '').toString(),
           userAgent: (m['ua'] ?? '').toString(),
           referer: (m['page'] ?? '').toString(),
@@ -312,9 +342,19 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
     return total > 0 ? '${formatBytes(total)}/s' : '0 B/s';
   }
 
+  void _resumeOrStartItem(DemoDownload item) {
+    if (!NdmFfi.isLoaded) return;
+    final rc = NdmFfi.managerResume(item.id);
+    if (rc == 0) {
+      _syncFromNative();
+      return;
+    }
+    _startItemInNative(item);
+  }
+
   void _startItemInNative(DemoDownload item) {
     if (!NdmFfi.isLoaded) return;
-    final nativeId = item.kind == 'HLS'
+    final nativeId = item.kind.toUpperCase() == 'HLS'
         ? NdmFfi.managerAddHls(
             url: item.url,
             page: item.referer,
@@ -434,7 +474,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
           item: item,
           onTogglePause: () {
             if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
-              _startItemInNative(item);
+              _resumeOrStartItem(item);
             } else if (item.status != DownloadStatus.completed) {
               if (NdmFfi.isLoaded) NdmFfi.managerPause(item.id);
             }
@@ -716,7 +756,7 @@ class _NdmHomeShellState extends State<NdmHomeShell> {
             if (item.status == DownloadStatus.completed) {
               NdmAndroidBridge.openFile(item.fullPath);
             } else if (item.status == DownloadStatus.paused || item.status == DownloadStatus.failed) {
-              _startItemInNative(item);
+              _resumeOrStartItem(item);
             } else {
               if (NdmFfi.isLoaded) NdmFfi.managerPause(item.id);
               setState(() {

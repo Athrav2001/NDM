@@ -120,7 +120,7 @@ class NdmPrefs {
       getStringSetting('ndm_ua_preset', 'Android');
   static Future<void> setUserAgentPreset(String v) =>
       setStringSetting('ndm_ua_preset', v);
-  static int get searchEngineId => _prefs?.getInt('ndm_search_engine') ?? 1;
+  static int get searchEngineId => 1; // Google is the fixed browser search engine.
   static bool get ignoreSslCertificates =>
       getBoolSetting('ndm_ignore_ssl', false);
   static bool get useServerLastModified =>

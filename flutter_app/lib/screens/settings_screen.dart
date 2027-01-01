@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../engine/ndm_android_bridge.dart';
+import '../engine/ndm_ffi.dart';
 import '../engine/ndm_prefs.dart';
 import '../theme/neo_themes.dart';
 import '../widgets/directory_picker_sheet.dart';
@@ -235,6 +236,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   _speedLimitKb == 0 ? 'Unlimited' : '${_speedLimitKb.round()} KB/s', (v) {
                 setState(() => _speedLimitKb = v);
                 NdmPrefs.setDoubleSetting('ndm_speed_limit', v);
+                if (NdmFfi.isLoaded) {
+                  NdmFfi.managerSetGlobalSpeedLimit(v.round() * 1024);
+                }
               }),
               _sliderRow(p, 'Thread Count', _defaultThreads, 1, 32, 31,
                   '${_defaultThreads.round()}x', (v) {

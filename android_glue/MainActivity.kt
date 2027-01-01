@@ -105,6 +105,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        NativeEngineBridge.nativeRegisterHost(applicationContext)
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
         methodChannel = ch
 
@@ -130,7 +131,7 @@ class MainActivity : FlutterActivity() {
             when (call.method) {
                 "setAdBlockHosts" -> {
                     val hosts = call.argument<List<String>>("hosts") ?: emptyList()
-                    NativeEngineBridge.nativeAdBlockLoadRules(hosts.joinToString("\n"))
+                    NativeEngineBridge.nativeAdBlockAppendRules(hosts.joinToString("\n"))
                     result.success(true)
                 }
                 "getInitialSharedUrl" -> {

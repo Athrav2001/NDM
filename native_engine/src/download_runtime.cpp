@@ -134,7 +134,17 @@ std::string encode_item_json(const ManagedItem& it) {
         << ",\"remux\":" << (it.remux_to_mp4 ? "true" : "false")
         << ",\"missing\":" << (it.is_missing_on_disk ? "true" : "false")
         << ",\"status\":" << static_cast<int32_t>(it.status)
-        << '}';
+        << ",\"parts\":[";
+    for (size_t i = 0; i < it.parts.size(); ++i) {
+        if (i > 0) oss << ',';
+        const auto& p = it.parts[i];
+        oss << "{\"index\":" << p.index
+            << ",\"start\":" << p.start_byte
+            << ",\"end\":" << p.end_byte
+            << ",\"downloaded\":" << p.downloaded_bytes
+            << ",\"status\":" << p.status << '}';
+    }
+    oss << "]}";
     return oss.str();
 }
 

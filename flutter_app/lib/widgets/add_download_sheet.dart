@@ -162,7 +162,21 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
         url.trim(),
         NdmPrefs.buildCategoryExtMapLines(),
       );
-      if (matched.isNotEmpty) rule = NdmPrefs.findCategoryByName(matched);
+      if (matched.isNotEmpty) {
+        rule = NdmPrefs.findCategoryByName(matched);
+      } else {
+        final trimmedUrl = url.trim();
+        for (final candidate in _categories) {
+          final patterns = candidate.urlPatterns
+              .split(RegExp(r'[\n\r,;]+'))
+              .map((v) => v.trim())
+              .where((v) => v.isNotEmpty);
+          if (patterns.any((pat) => NdmFfi.wildcardMatch(trimmedUrl, pat))) {
+            rule = candidate;
+            break;
+          }
+        }
+      }
     }
     if (rule != null) {
       _selectedCategory = rule.name;
@@ -341,13 +355,19 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
       _selectedCategory = catNames.isNotEmpty ? catNames.first : 'General';
     }
 
+    final maxSheetHeight =
+        (MediaQuery.of(context).size.height - bottom - 32).clamp(180.0, double.infinity);
+
     return Padding(
       padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottom),
-      child: NeoCard(
-        borderRadius: NeoRadii.bottomSheetTop,
-        padding: const EdgeInsets.all(20),
-        child: SingleChildScrollView(
-          child: Column(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxSheetHeight),
+        child: NeoCard(
+          borderRadius: NeoRadii.bottomSheetTop,
+          padding: const EdgeInsets.all(20),
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -778,6 +798,7 @@ class _AddDownloadSheetState extends State<AddDownloadSheet> {
                 ),
               ),
             ],
+            ),
           ),
         ),
       ),

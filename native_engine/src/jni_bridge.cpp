@@ -384,6 +384,12 @@ Java_com_neo_ndm_NativeEngineBridge_nativeAdBlockLoadRules(JNIEnv* env, jobject,
     return ndm_adblock_load_rules(r.c_str());
 }
 
+extern "C" JNIEXPORT jint JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeAdBlockAppendRules(JNIEnv* env, jobject, jstring rulesText) {
+    const std::string r = ndm::core::from_jstring(env, rulesText);
+    return ndm_adblock_append_rules(r.c_str());
+}
+
 extern "C" JNIEXPORT jboolean JNICALL
 Java_com_neo_ndm_NativeEngineBridge_nativeAdBlockShouldBlockEx(
     JNIEnv* env, jobject, jstring reqUrl, jstring pageUrl, jboolean isMainFrame
@@ -391,5 +397,144 @@ Java_com_neo_ndm_NativeEngineBridge_nativeAdBlockShouldBlockEx(
     const std::string r = ndm::core::from_jstring(env, reqUrl);
     const std::string p = ndm::core::from_jstring(env, pageUrl);
     return ndm_adblock_should_block_ex(r.c_str(), p.c_str(), isMainFrame ? 1 : 0) == 1 ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_neo_ndm_NativeEngineBridge_nativeRegisterHost(JNIEnv* env, jobject bridgeObj, jobject appCtx) {
+    if (!env || !bridgeObj || !appCtx) return;
+
+    static jobject g_bridge_ref = nullptr;
+    static jobject g_app_ctx_ref = nullptr;
+    if (g_bridge_ref) env->DeleteGlobalRef(g_bridge_ref);
+    if (g_app_ctx_ref) env->DeleteGlobalRef(g_app_ctx_ref);
+    g_bridge_ref = env->NewGlobalRef(bridgeObj);
+    g_app_ctx_ref = env->NewGlobalRef(appCtx);
+
+    ndm::core::set_ffmpeg_hooks(
+        [](const std::string& input_ts, const std::string& output_mp4) -> bool {
+            ndm::core::EnvScope scope;
+            if (!scope.env || !g_bridge_ref) return false;
+            jclass cls = scope.env->GetObjectClass(g_bridge_ref);
+            if (!cls) return false;
+            jmethodID mid = scope.env->GetMethodID(cls, "ffmpegRemuxSync", "(Ljava/lang/String;Ljava/lang/String;)Z");
+            if (!mid || ndm::core::clear_jni_exception(scope.env)) {
+                scope.env->DeleteLocalRef(cls);
+                return false;
+            }
+            jstring jin = scope.env->NewStringUTF(input_ts.c_str());
+            jstring jout = scope.env->NewStringUTF(output_mp4.c_str());
+            jboolean ok = scope.env->CallBooleanMethod(g_bridge_ref, mid, jin, jout);
+            const bool had_ex = scope.env->ExceptionCheck();
+            if (had_ex) {
+                const std::string msg = ndm::core::take_jni_exception_message(scope.env);
+                NDM_LOGE("ffmpegRemuxSync exception: %s", msg.c_str());
+            }
+            scope.env->DeleteLocalRef(jout);
+            scope.env->DeleteLocalRef(jin);
+            scope.env->DeleteLocalRef(cls);
+            return !had_ex && ok == JNI_TRUE;
+        },
+        [](const std::string& video_path, const std::string& audio_path, const std::string& output_path) -> bool {
+            ndm::core::EnvScope scope;
+            if (!scope.env || !g_bridge_ref) return false;
+            jclass cls = scope.env->GetObjectClass(g_bridge_ref);
+            if (!cls) return false;
+            jmethodID mid = scope.env->GetMethodID(cls, "ffmpegMergeVASync", "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z");
+            if (!mid || ndm::core::clear_jni_exception(scope.env)) {
+                scope.env->DeleteLocalRef(cls);
+                return false;
+            }
+            jstring jv = scope.env->NewStringUTF(video_path.c_str());
+            jstring ja = scope.env->NewStringUTF(audio_path.c_str());
+            jstring jo = scope.env->NewStringUTF(output_path.c_str());
+            jboolean ok = scope.env->CallBooleanMethod(g_bridge_ref, mid, jv, ja, jo);
+            const bool had_ex = scope.env->ExceptionCheck();
+            if (had_ex) {
+                const std::string msg = ndm::core::take_jni_exception_message(scope.env);
+                NDM_LOGE("ffmpegMergeVASync exception: %s", msg.c_str());
+            }
+            scope.env->DeleteLocalRef(jo);
+            scope.env->DeleteLocalRef(ja);
+            scope.env->DeleteLocalRef(jv);
+            scope.env->DeleteLocalRef(cls);
+            return !had_ex && ok == JNI_TRUE;
+        }
+    );
+
+    ndm::core::set_ytdlp_download_hook(
+        [](const std::string& page_url, const std::string& output_path, const std::string& user_agent, int64_t download_id, std::string& out_error) -> bool {
+            ndm::core::EnvScope scope;
+            if (!scope.env || !g_bridge_ref || !g_app_ctx_ref) {
+                out_error = "yt-dlp host bridge unavailable";
+                return false;
+            }
+            jclass cls = scope.env->GetObjectClass(g_bridge_ref);
+            if (!cls) {
+                out_error = "bridge class unavailable";
+                return false;
+            }
+            jmethodID mid = scope.env->GetMethodID(
+                cls,
+                "ytdlpDownloadSync",
+                "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)Ljava/lang/String;"
+            );
+            if (!mid || ndm::core::clear_jni_exception(scope.env)) {
+                scope.env->DeleteLocalRef(cls);
+                out_error = "ytdlpDownloadSync method missing";
+                return false;
+            }
+            jstring jurl = scope.env->NewStringUTF(page_url.c_str());
+            jstring jout = scope.env->NewStringUTF(output_path.c_str());
+            jstring jua = scope.env->NewStringUTF(user_agent.c_str());
+            jstring jres = static_cast<jstring>(scope.env->CallObjectMethod(
+                g_bridge_ref, mid, g_app_ctx_ref, jurl, jout, jua, static_cast<jlong>(download_id)
+            ));
+            const bool had_ex = scope.env->ExceptionCheck();
+            if (had_ex) {
+                out_error = ndm::core::take_jni_exception_message(scope.env);
+                NDM_LOGE("ytdlpDownloadSync exception: %s", out_error.c_str());
+            } else if (jres) {
+                out_error = ndm::core::from_jstring(scope.env, jres);
+                scope.env->DeleteLocalRef(jres);
+            } else {
+                out_error.clear();
+            }
+            scope.env->DeleteLocalRef(jua);
+            scope.env->DeleteLocalRef(jout);
+            scope.env->DeleteLocalRef(jurl);
+            scope.env->DeleteLocalRef(cls);
+            return !had_ex && out_error.empty();
+        }
+    );
+
+    ndm::core::set_foreground_notif_hook(
+        [](int32_t active_count, const std::string& title, const std::string& text, int32_t progress_pct) {
+            ndm::core::EnvScope scope;
+            if (!scope.env || !g_bridge_ref || !g_app_ctx_ref) return;
+            jclass cls = scope.env->GetObjectClass(g_bridge_ref);
+            if (!cls) return;
+            jmethodID mid = scope.env->GetMethodID(
+                cls,
+                "updateNotificationFromNative",
+                "(Landroid/content/Context;ILjava/lang/String;Ljava/lang/String;I)V"
+            );
+            if (!mid || ndm::core::clear_jni_exception(scope.env)) {
+                scope.env->DeleteLocalRef(cls);
+                return;
+            }
+            jstring jt = scope.env->NewStringUTF(title.c_str());
+            jstring jx = scope.env->NewStringUTF(text.c_str());
+            scope.env->CallVoidMethod(
+                g_bridge_ref, mid, g_app_ctx_ref,
+                static_cast<jint>(active_count), jt, jx, static_cast<jint>(progress_pct)
+            );
+            ndm::core::clear_jni_exception(scope.env);
+            scope.env->DeleteLocalRef(jx);
+            scope.env->DeleteLocalRef(jt);
+            scope.env->DeleteLocalRef(cls);
+        }
+    );
+
+    NDM_LOGI("Native host hooks registered (FFmpeg, yt-dlp, ForegroundNotif)");
 }
 #endif
