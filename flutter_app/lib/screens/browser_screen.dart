@@ -90,11 +90,22 @@ class _BrowserScreenState extends State<BrowserScreen> {
       _pendingNativeUrl = url;
       return;
     }
-    ch.invokeMethod('loadUrl', {'url': url});
+    ch.invokeMethod('loadUrl', {'url': url}).catchError((Object e) {
+      if (e is MissingPluginException) {
+        if (_nativeWebCh == ch) _nativeWebCh = null;
+        _pendingNativeUrl = url;
+      }
+      return null;
+    });
   }
 
   void _nativeReload() {
-    _nativeWebCh?.invokeMethod('reload');
+    final ch = _nativeWebCh;
+    if (ch == null) return;
+    ch.invokeMethod('reload').catchError((Object e) {
+      if (e is MissingPluginException && _nativeWebCh == ch) _nativeWebCh = null;
+      return null;
+    });
   }
 
   Future<void> _handleSystemBack() async {
@@ -110,6 +121,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
         }
       }
       if (_activeTab.url.isNotEmpty) {
+        _nativeWebCh = null;
         setState(() {
           _activeTab.url = '';
           _activeTab.title = 'NDM Browser Home';
@@ -121,6 +133,7 @@ class _BrowserScreenState extends State<BrowserScreen> {
       }
     } catch (_) {
       if (_activeTab.url.isNotEmpty) {
+        _nativeWebCh = null;
         setState(() {
           _activeTab.url = '';
           _activeTab.title = 'NDM Browser Home';
@@ -136,9 +149,14 @@ class _BrowserScreenState extends State<BrowserScreen> {
   }
 
   void _nativeSetUserAgent(String preset, {bool reload = false}) {
-    _nativeWebCh?.invokeMethod('setUserAgent', {
+    final ch = _nativeWebCh;
+    if (ch == null) return;
+    ch.invokeMethod('setUserAgent', {
       'userAgent': _userAgentValues[preset] ?? _userAgentValues['Android'],
       'reload': reload,
+    }).catchError((Object e) {
+      if (e is MissingPluginException && _nativeWebCh == ch) _nativeWebCh = null;
+      return null;
     });
   }
 

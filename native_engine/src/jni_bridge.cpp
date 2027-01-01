@@ -7,7 +7,10 @@
 #include <vector>
 
 #if defined(__ANDROID__)
+#include <android/log.h>
 #include <jni.h>
+#define NDM_LOGI(...) __android_log_print(ANDROID_LOG_INFO, "NDM-Native", __VA_ARGS__)
+#define NDM_LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "NDM-Native", __VA_ARGS__)
 #endif
 
 namespace ndm::core {
@@ -21,6 +24,34 @@ bool clear_jni_exception(JNIEnv* env) {
     if (!env->ExceptionCheck()) return false;
     env->ExceptionClear();
     return true;
+}
+
+std::string take_jni_exception_message(JNIEnv* env) {
+    if (!env->ExceptionCheck()) return "";
+    jthrowable ex = env->ExceptionOccurred();
+    env->ExceptionClear();
+    if (!ex) return "unknown Java exception";
+    std::string out;
+    jclass thr_cls = env->FindClass("java/lang/Throwable");
+    if (thr_cls) {
+        const jmethodID to_str = env->GetMethodID(thr_cls, "toString", "()Ljava/lang/String;");
+        if (to_str) {
+            jstring jmsg = static_cast<jstring>(env->CallObjectMethod(ex, to_str));
+            if (jmsg && !env->ExceptionCheck()) {
+                const char* chars = env->GetStringUTFChars(jmsg, nullptr);
+                if (chars) {
+                    out = chars;
+                    env->ReleaseStringUTFChars(jmsg, chars);
+                }
+                env->DeleteLocalRef(jmsg);
+            } else {
+                env->ExceptionClear();
+            }
+        }
+        env->DeleteLocalRef(thr_cls);
+    }
+    env->DeleteLocalRef(ex);
+    return out.empty() ? "unknown Java exception" : out;
 }
 
 struct EnvScope {
@@ -93,10 +124,14 @@ HttpResponse android_jni_http_execute(
     EnvScope scope;
     JNIEnv* env = scope.env;
     if (!env) {
+        NDM_LOGE("HTTP %s %s failed: JNIEnv unavailable (g_vm=%p)", req.method.c_str(), req.url.c_str(), static_cast<void*>(g_vm));
         resp.error_code = -2;
         resp.error_message = "JNIEnv unavailable";
         return resp;
     }
+
+    NDM_LOGI("HTTP %s %s range=%lld-%lld", req.method.c_str(), req.url.c_str(),
+             static_cast<long long>(req.range_start), static_cast<long long>(req.range_end));
 
     jclass url_cls = env->FindClass("java/net/URL");
     if (!url_cls || clear_jni_exception(env)) {
@@ -188,20 +223,25 @@ HttpResponse android_jni_http_execute(
     }
 
     const jint status = env->CallIntMethod(conn, get_code);
-    if (clear_jni_exception(env)) {
+    if (env->ExceptionCheck()) {
+        const std::string ex_msg = take_jni_exception_message(env);
+        NDM_LOGE("HTTP %s %s getResponseCode exception: %s", req.method.c_str(), req.url.c_str(), ex_msg.c_str());
         env->CallVoidMethod(conn, disconnect);
+        clear_jni_exception(env);
         env->DeleteLocalRef(http_cls);
         env->DeleteLocalRef(conn);
         env->DeleteLocalRef(url_obj);
         env->DeleteLocalRef(jurl);
         env->DeleteLocalRef(url_cls);
         resp.error_code = -7;
-        resp.error_message = "network request failed";
+        resp.error_message = ex_msg.empty() ? "network request failed" : ex_msg;
         return resp;
     }
     resp.status_code = status;
     resp.content_length = env->CallLongMethod(conn, get_len);
     clear_jni_exception(env);
+    NDM_LOGI("HTTP %s %s -> status=%d len=%lld", req.method.c_str(), req.url.c_str(),
+             static_cast<int>(status), static_cast<long long>(resp.content_length));
 
     // Day-1 fix [b]: capture ALL response headers
     capture_response_headers(env, conn, http_cls, resp);
